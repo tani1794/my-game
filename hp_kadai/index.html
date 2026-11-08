@@ -1,0 +1,397 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<!-- 文字コードの指定（文字化け防止） -->
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- タイトル：学籍番号_氏名 -->
+<title>〔学籍番号〕_〔氏名〕</title>
+<style>
+  /* ===== ページ全体：淡いブルー〜ライトグレーの背景 ===== */
+  body {
+    margin: 0;
+    padding: 32px 16px;
+    font-family: "Hiragino Kaku Gothic ProN", "Yu Gothic", "Meiryo", sans-serif;
+    line-height: 1.8;
+    color: #1f2a37;
+    background-color: #e6edf3;
+    background-image:
+      radial-gradient(circle at 15% 20%, #bfe3ff 0, rgba(191,227,255,0) 40%),
+      radial-gradient(circle at 85% 70%, #d9e2ec 0, rgba(217,226,236,0) 45%),
+      linear-gradient(135deg, #eef3f8 0%, #dce8f2 50%, #f2f4f7 100%);
+    background-attachment: fixed;
+  }
+
+  .page-wrap {
+    max-width: 960px;
+    margin: 0 auto;
+  }
+
+  /* ===== ガラスパネル（半透明＋ぼかし） ===== */
+  .glass-panel {
+    background: rgba(255, 255, 255, 0.45);
+    -webkit-backdrop-filter: blur(14px);
+    backdrop-filter: blur(14px);
+    border: 1px solid rgba(255, 255, 255, 0.7);
+    border-radius: 18px;
+    box-shadow: 0 6px 20px rgba(31, 42, 55, 0.08);
+    padding: 24px 28px;
+    margin-bottom: 24px;
+  }
+
+  /* ===== メタリック枠（シルバーのグラデーション枠） ===== */
+  .metal-frame {
+    border: 2px solid transparent;
+    background:
+      linear-gradient(rgba(255,255,255,0.5), rgba(255,255,255,0.5)) padding-box,
+      linear-gradient(135deg, #f5f7fa, #9aa5b1, #ffffff, #7b8794, #e4e7eb) border-box;
+  }
+
+  /* ===== メタリック見出し（クローム調の文字） ===== */
+  .metal-title {
+    margin: 0 0 8px;
+    font-size: 2.2em;
+    line-height: 1.3;
+    letter-spacing: 0.05em;
+    background: linear-gradient(180deg, #3e4c59 0%, #9aa5b1 35%, #1f2933 55%, #616e7c 80%, #323f4b 100%);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+  }
+
+  .lead-text {
+    margin: 0;
+    color: #3e4c59;
+  }
+
+  /* h2：ガラスの帯＋メタリックの下線 */
+  .section-title {
+    margin: 0 0 16px;
+    padding: 8px 16px;
+    font-size: 1.45em;
+    color: #243b53;
+    background: rgba(255, 255, 255, 0.55);
+    border-radius: 12px;
+    border-bottom: 3px solid #9aa5b1;
+    border-image: linear-gradient(90deg, #7b8794, #f5f7fa, #9aa5b1, #e4e7eb) 1;
+  }
+
+  /* h3：小見出し */
+  .sub-title {
+    margin: 20px 0 8px;
+    font-size: 1.15em;
+    color: #334e68;
+  }
+
+  /* ===== 冒頭の4項目 ===== */
+  .profile-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+  }
+  .profile-list li {
+    flex: 1 1 200px;
+    padding: 10px 14px;
+    background: rgba(255, 255, 255, 0.55);
+    border: 1px solid rgba(154, 165, 177, 0.6);
+    border-radius: 10px;
+  }
+  .profile-label {
+    display: block;
+    font-size: 0.85em;
+    color: #616e7c;
+  }
+
+  /* ===== 画像 ===== */
+  .pc-image {
+    display: block;
+    max-width: 100%;
+    height: auto;
+    margin: 16px auto 0;
+    border-radius: 12px;
+    box-shadow: 0 4px 14px rgba(31, 42, 55, 0.12);
+  }
+  .image-caption {
+    text-align: center;
+    font-size: 0.9em;
+    color: #616e7c;
+  }
+
+  /* ===== 概念の明確化：カードを並べる ===== */
+  .concept-grid {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 16px;
+  }
+  .concept-card {
+    flex: 1 1 260px;
+    padding: 16px 18px;
+    background: rgba(255, 255, 255, 0.5);
+    -webkit-backdrop-filter: blur(10px);
+    backdrop-filter: blur(10px);
+    border: 1px solid rgba(255, 255, 255, 0.8);
+    border-radius: 14px;
+    box-shadow: 0 3px 10px rgba(31, 42, 55, 0.06);
+  }
+  .concept-card h3 {
+    margin-top: 0;
+  }
+  .concept-card ul {
+    margin: 0;
+    padding-left: 1.2em;
+  }
+
+  /* 図記号の色を示す小さな見本 */
+  .color-chip {
+    display: inline-block;
+    width: 14px;
+    height: 14px;
+    margin-right: 6px;
+    vertical-align: -2px;
+    border-radius: 3px;
+    border: 1px solid rgba(0, 0, 0, 0.15);
+  }
+  .chip-red   { background-color: #e60012; }
+  .chip-green { background-color: #009a44; }
+
+  .theme-box {
+    padding: 10px 16px;
+    margin-bottom: 16px;
+    background: rgba(255, 255, 255, 0.6);
+    border-left: 5px solid #9aa5b1;
+    border-radius: 8px;
+  }
+
+  .note-text {
+    font-size: 0.9em;
+    color: #616e7c;
+  }
+
+  /* ===== リンク ===== */
+  a {
+    color: #1d5fa8;
+    word-break: break-all;
+  }
+  a:hover {
+    color: #0b3d75;
+  }
+  .ref-list li {
+    margin-bottom: 6px;
+  }
+
+  /* ===== 最後の記入欄 ===== */
+  .answer-box {
+    min-height: 120px;
+    padding: 14px 16px;
+    background: rgba(255, 255, 255, 0.6);
+    border: 1px dashed #9aa5b1;
+    border-radius: 10px;
+  }
+
+  /* ===== スマートフォン向け（幅が狭いとき） ===== */
+  @media (max-width: 600px) {
+    body {
+      padding: 16px 12px;
+    }
+    .glass-panel {
+      padding: 18px 16px;
+      border-radius: 14px;
+    }
+    .metal-title {
+      font-size: 1.6em;
+    }
+    .section-title {
+      font-size: 1.2em;
+    }
+  }
+
+  /* ===== 印刷（PDF化）時：ぼかしが効かない環境でも読めるように ===== */
+  @media print {
+    body {
+      background: #ffffff;
+    }
+    .glass-panel,
+    .concept-card {
+      background: #f7f9fb;
+      box-shadow: none;
+    }
+  }
+</style>
+</head>
+<body>
+<div class="page-wrap">
+
+  <!-- ===== 冒頭：学籍番号・所属学科・氏名・提出日 ===== -->
+  <div class="glass-panel metal-frame">
+    <ul class="profile-list">
+      <li><span class="profile-label">学籍番号</span>〔ここに入力〕</li>
+      <li><span class="profile-label">所属学科</span>〔ここに入力〕</li>
+      <li><span class="profile-label">氏名</span>〔ここに入力〕</li>
+      <li><span class="profile-label">提出日</span>2026年11月8日</li>
+    </ul>
+  </div>
+
+  <!-- ===== ページの大見出し ===== -->
+  <header class="glass-panel metal-frame">
+    <h1 class="metal-title">ピクトグラム ― ことばを使わずに伝える図</h1>
+    <p class="lead-text">
+      駅や病院、学校などで見かける「絵で示す案内記号」＝ピクトグラムについて、
+      その特徴と意義、そして火災に関係するピクトグラムの働きを調べてまとめました。
+    </p>
+    <img src="PC.png" alt="パソコンのイラスト" class="pc-image">
+    <p class="image-caption">PC.png</p>
+  </header>
+
+  <!-- ===== テーマ1：ピクトグラムの特徴と意義 ===== -->
+  <section class="glass-panel">
+    <h2 class="section-title">1. ピクトグラムの特徴と意義</h2>
+
+    <h3 class="sub-title">ピクトグラムとは</h3>
+    <p>
+      ピクトグラムは、文字や言語に頼らずに、ものや場所、状態などの情報を図で伝える記号です。
+      国土交通省では「案内用図記号」として、公共交通機関や公共施設、観光施設など、
+      <font color="#1d5fa8"><b>不特定多数の人が利用する場所</b></font>で使われるものと説明しています。
+    </p>
+
+    <h3 class="sub-title">主な特徴</h3>
+    <ul>
+      <li>対象を<b>単純な形</b>にして描くため、ひと目で意味が分かりやすい。</li>
+      <li>言葉が分からなくても伝わるため、<b>外国人旅行者・子ども・高齢者・障害のある人</b>にも情報が届きやすい。</li>
+      <li>「赤＝防火・禁止」「緑＝安全・避難」のように、<b>色にも意味</b>を持たせている（JIS Z 9103 安全色）。</li>
+      <li>日本では <b>JIS Z 8210「案内用図記号」</b>として2002年に標準化され、施設ごとに違うデザインで利用者が混乱することを防いでいる。</li>
+    </ul>
+
+    <h3 class="sub-title">意義（なぜ大切か）</h3>
+    <p>
+      日本でピクトグラムが本格的に使われるきっかけは、<font color="#1d5fa8"><b>1964年の東京オリンピック</b></font>だといわれています。
+      言語や文化の違う人々が集まる場で、案内や競技を絵で示したことが、国際的な行事でピクトグラムを全面的に使った初めての例として紹介されています。
+      その後、2017年にはISO（国際規格）との整合をとるためにJISが改正され、さらに2025年にはデザインのルールや「どれだけ理解されるか」を確かめる試験方法についてもJISが作られました。
+      つまりピクトグラムは、<b>誰にとっても同じ意味で伝わる「共通のことば」</b>として、今も改良が続けられているといえます。
+    </p>
+
+    <!-- 概念の明確化 -->
+    <h3 class="sub-title">概念の明確化</h3>
+    <div class="theme-box">
+      <b>テーマ：</b>ことばに頼らず、誰にでも同じ意味が伝わる案内のしくみ
+    </div>
+    <div class="concept-grid">
+      <div class="concept-card">
+        <h3 class="sub-title">単純化された形</h3>
+        <ul>
+          <li><b>概念：</b>細部を省き、対象の特徴だけを図にする。</li>
+          <li><b>効果：</b>遠くからでも、短い時間で意味をつかめる。</li>
+        </ul>
+      </div>
+      <div class="concept-card">
+        <h3 class="sub-title">言語に依存しない</h3>
+        <ul>
+          <li><b>概念：</b>文字を読まなくても理解できる表現にする。</li>
+          <li><b>効果：</b>外国人や子どもなど、多様な利用者に情報が届く。</li>
+        </ul>
+      </div>
+      <div class="concept-card">
+        <h3 class="sub-title">規格による統一</h3>
+        <ul>
+          <li><b>概念：</b>JIS・ISOで形や色を共通化する。</li>
+          <li><b>効果：</b>どの施設・どの国でも同じ記号として認識でき、混乱を防ぐ。</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===== テーマ2：火災ピクトグラムの特徴や期待できる働き ===== -->
+  <section class="glass-panel">
+    <h2 class="section-title">2. 火災ピクトグラムの特徴や期待できる働き</h2>
+
+    <p>
+      火災のときは、煙や混乱の中で<b>短い時間に正しい行動</b>をとる必要があります。
+      そのため火災に関係するピクトグラムは、<b>色・形・図</b>の組み合わせで、
+      「どこへ逃げるか」「どこに消火設備があるか」「何をしてはいけないか」を直感的に伝えるようにつくられています。
+    </p>
+
+    <h3 class="sub-title">色と形のルール</h3>
+    <ul>
+      <li><span class="color-chip chip-red"></span><font color="#e60012"><b>赤</b></font>：防火・禁止・停止を表す色。消火器や消火栓などの防火設備の表示や、禁止標識に使われる。</li>
+      <li><span class="color-chip chip-green"></span><font color="#009a44"><b>緑</b></font>：安全・避難を表す色。非常口のサインに使われる。</li>
+      <li>国際規格ISO 7010では、禁止は「赤い円に斜線」、防火設備は「赤い正方形」、安全・避難は「緑の四角形」と、形でも区別されている。</li>
+    </ul>
+
+    <!-- 概念の明確化 -->
+    <h3 class="sub-title">概念の明確化</h3>
+    <div class="theme-box">
+      <b>テーマ：</b>火災のとき、命を守る行動をひと目で伝えるピクトグラム
+    </div>
+    <div class="concept-grid">
+      <div class="concept-card">
+        <h3 class="sub-title"><span class="color-chip chip-green"></span>非常口</h3>
+        <ul>
+          <li><b>概念：</b>緑の地に、出口へ走る人の姿を描いた図記号。1978年に消防庁が公募した作品をもとに太田幸夫氏が改良し、のちにISOの国際規格にも採用されたといわれている。</li>
+          <li><b>効果：</b>言葉が分からなくても、逃げる方向と出口の位置がすぐに分かり、すばやい避難につながる。</li>
+        </ul>
+      </div>
+      <div class="concept-card">
+        <h3 class="sub-title"><span class="color-chip chip-red"></span>消火器</h3>
+        <ul>
+          <li><b>概念：</b>JIS Z 8210に定められた、消火器の場所を示す赤い図記号。</li>
+          <li><b>効果：</b>初期消火の道具をすぐ見つけられる。消防庁の資料では、消火器が直接見える状態で置かれている場合、このピクトグラム（9cm角以上）を設ければ従来の標識を省略できるとされ、外国人が多く訪れる施設での設置が望ましいとされている。</li>
+        </ul>
+      </div>
+      <div class="concept-card">
+        <h3 class="sub-title"><span class="color-chip chip-green"></span>避難場所（大規模な火事）</h3>
+        <ul>
+          <li><b>概念：</b>2016年に制定されたJIS Z 9098（災害種別避難誘導標識システム）により、避難場所の記号と「大規模な火事」などの災害種別の記号を組み合わせて表示する。</li>
+          <li><b>効果：</b>その避難場所が<b>どの災害に適しているか</b>が分かり、火事のときに安全な場所を選んで避難できる。全国で同じ表示になるので、旅行先でも迷いにくい。</li>
+        </ul>
+      </div>
+    </div>
+
+    <h3 class="sub-title">期待できる働き（まとめ）</h3>
+    <ul>
+      <li>煙や混乱の中でも、<b>色と形</b>で「逃げる・消す・近づかない」を瞬時に判断できる。</li>
+      <li>日本語が読めない人や子どもにも伝わり、<b>誰も取り残さない避難</b>を助ける。</li>
+      <li>全国・国際的に統一されているため、<b>初めて訪れた場所</b>でも同じように行動できる。</li>
+    </ul>
+    <p class="note-text">
+      ※非常口ピクトグラムの経緯やISO採用の年については、一般向けの解説記事をもとにしているため「〜といわれている」と表記しました。
+    </p>
+  </section>
+
+  <!-- ===== 参考にしたホームページ ===== -->
+  <section class="glass-panel">
+    <h2 class="section-title">参考にしたホームページ</h2>
+    <ul class="ref-list">
+      <li>国土交通省「案内用図記号（JIS Z8210）」<br>
+        <a href="https://www.mlit.go.jp/sogoseisaku/barrierfree/sosei_barrierfree_tk_000145.html" target="_blank">https://www.mlit.go.jp/sogoseisaku/barrierfree/sosei_barrierfree_tk_000145.html</a></li>
+      <li>東京都 多言語対応協議会 資料（案内用図記号）<br>
+        <a href="https://www.2020games.metro.tokyo.lg.jp/multilingual/council/pdf/meeting_07/reference06.pdf" target="_blank">https://www.2020games.metro.tokyo.lg.jp/multilingual/council/pdf/meeting_07/reference06.pdf</a></li>
+      <li>経済産業省「案内用図記号（ピクトグラム）のデザイン原則と理解度試験に関するJIS制定」<br>
+        <a href="https://www.meti.go.jp/policy/economy/hyojun-kijun/jiskouji/pdf/2025012001-2.pdf" target="_blank">https://www.meti.go.jp/policy/economy/hyojun-kijun/jiskouji/pdf/2025012001-2.pdf</a></li>
+      <li>国土交通省 資料（安全色・図記号）<br>
+        <a href="https://www.mlit.go.jp/common/001002202.pdf" target="_blank">https://www.mlit.go.jp/common/001002202.pdf</a></li>
+      <li>総務省消防庁 検討会資料（消火器のピクトグラム）<br>
+        <a href="https://www.fdma.go.jp/singi_kento/kento/items/kento184_28_shiryo2-7.pdf" target="_blank">https://www.fdma.go.jp/singi_kento/kento/items/kento184_28_shiryo2-7.pdf</a></li>
+      <li>東京消防庁 資料（案内用図記号のJIS化）<br>
+        <a href="https://www.tfd.metro.tokyo.lg.jp/content/000020898.pdf" target="_blank">https://www.tfd.metro.tokyo.lg.jp/content/000020898.pdf</a></li>
+      <li>内閣府 防災情報「災害種別図記号による避難場所表示の標準化」<br>
+        <a href="https://www.bousai.go.jp/kyoiku/zukigo/index.html" target="_blank">https://www.bousai.go.jp/kyoiku/zukigo/index.html</a></li>
+      <li>東京都立図書館 資料（東京オリンピックとデザイン）<br>
+        <a href="https://www.library.metro.tokyo.lg.jp/search/uploads/olytdesign.pdf" target="_blank">https://www.library.metro.tokyo.lg.jp/search/uploads/olytdesign.pdf</a></li>
+      <li>文春オンライン（非常口ピクトグラムの経緯）<br>
+        <a href="https://bunshun.jp/articles/-/48055" target="_blank">https://bunshun.jp/articles/-/48055</a></li>
+      <li>Weblio辞書「ピクトグラム」<br>
+        <a href="https://www.weblio.jp/content/PICTOGRAPH" target="_blank">https://www.weblio.jp/content/PICTOGRAPH</a></li>
+    </ul>
+  </section>
+
+  <!-- ===== 最後：本日の講義で興味があった内容 ===== -->
+  <section class="glass-panel metal-frame">
+    <h2 class="section-title">本日（11/5）の講義で興味があった内容とその理由</h2>
+    <div class="answer-box">〔ここに入力〕</div>
+  </section>
+
+</div>
+</body>
+</html>
