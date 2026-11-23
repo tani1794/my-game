@@ -55,7 +55,20 @@ function seeded(seed) {
   return () => { n = (n * 16807) % 2147483647; return n / 2147483647; };
 }
 
-export function createMaterials() {
+// 画像（Higgsfield で生成した質感：public/textures/knight/）を、キャンバスの模様の代わりに描く。
+// 板の継ぎ目が出ないよう、繰り返しは鏡写しにする
+function imageTexture(image, size, mirrored) {
+  const texture = noiseTexture(size, (ctx, s) => ctx.drawImage(image, 0, 0, s, s));
+  texture.colorSpace = THREE.SRGBColorSpace;
+  if (mirrored) {
+    texture.wrapS = THREE.MirroredRepeatWrapping;
+    texture.wrapT = THREE.MirroredRepeatWrapping;
+  }
+  return texture;
+}
+
+// images：{ iron, cloth, gold }（読み込み済みの画像）。無いものは、これまでどおりキャンバスで描く
+export function createMaterials(images = {}) {
   const random = seeded(17);
   // 叩き出した鉄：細かな凹凸の明暗（色）と、粗さのむら
   const hammered = noiseTexture(256, (ctx, s) => {
@@ -83,7 +96,7 @@ export function createMaterials() {
   mail.colorSpace = THREE.SRGBColorSpace;
   mail.repeat.set(6, 6);
   // 外套の布：くすんだ深緑に、金糸の蔓の刺繍（ところどころ擦り切れて薄い）
-  const cloth = noiseTexture(512, (ctx, s) => {
+  const cloth = images.cloth ? imageTexture(images.cloth, 512, false) : noiseTexture(512, (ctx, s) => {
     ctx.fillStyle = '#2b3427'; ctx.fillRect(0, 0, s, s);
     for (let i = 0; i < 5000; i++) { const g = 30 + Math.floor(random() * 30); ctx.fillStyle = `rgba(${g},${g + 8},${g - 4},0.35)`; ctx.fillRect(random() * s, random() * s, 1 + random() * 2, 3 + random() * 6); }
     ctx.lineWidth = 2;
@@ -127,12 +140,17 @@ export function createMaterials() {
   cloakMap.wrapS = THREE.ClampToEdgeWrapping;
   cloakMap.wrapT = THREE.ClampToEdgeWrapping;
 
+  // 黒鉄の板（金の線刻入り）と、古びた金の王冠
+  const ironMap = images.iron ? imageTexture(images.iron, 512, true) : hammered;
+  const goldMap = images.gold ? imageTexture(images.gold, 256, true) : hammered;
+
   return {
     // 景色の映り込み（環境マップ）が無い場面でも形が読めるよう、金属の反射は控えめにして、光の当たる面で明るさを出す
-    iron: new THREE.MeshStandardMaterial({ name: 'black_iron', color: '#7a7b80', map: hammered, roughnessMap: roughMap, metalness: 0.4, roughness: 0.4 }),
-    ironDark: new THREE.MeshStandardMaterial({ name: 'black_iron_dark', color: '#3e3f43', map: hammered, roughnessMap: roughMap, metalness: 0.35, roughness: 0.5 }),
+    // 生成した黒鉄の画像はもともと暗いので、色で暗くしすぎない
+    iron: new THREE.MeshStandardMaterial({ name: 'black_iron', color: images.iron ? '#d8d8d8' : '#7a7b80', map: ironMap, roughnessMap: roughMap, metalness: 0.4, roughness: 0.4 }),
+    ironDark: new THREE.MeshStandardMaterial({ name: 'black_iron_dark', color: images.iron ? '#9a9a9a' : '#3e3f43', map: ironMap, roughnessMap: roughMap, metalness: 0.35, roughness: 0.5 }),
     silver: new THREE.MeshStandardMaterial({ name: 'dull_silver', color: '#c2bcae', map: hammered, metalness: 0.6, roughness: 0.32 }),
-    crown: new THREE.MeshStandardMaterial({ name: 'crown_silver', color: '#d0c9bb', map: hammered, roughnessMap: roughMap, metalness: 0.65, roughness: 0.28 }),
+    crown: new THREE.MeshStandardMaterial({ name: 'crown_silver', color: images.gold ? '#ffffff' : '#d0c9bb', map: goldMap, roughnessMap: roughMap, metalness: 0.65, roughness: 0.28 }),
     leather: new THREE.MeshStandardMaterial({ name: 'leather', color: '#3b2b20', roughness: 0.82, metalness: 0 }),
     mail: new THREE.MeshStandardMaterial({ name: 'chain_mail', color: '#8a8a8a', map: mail, metalness: 0.35, roughness: 0.62 }),
     gambeson: new THREE.MeshStandardMaterial({ name: 'gambeson', color: '#34322c', roughness: 0.95 }),
@@ -282,14 +300,14 @@ export function attach(bone, mesh, pos = null, rot = null) {
   return mesh;
 }
 
-export function buildCrownedKnight(gltf) {
+export function buildCrownedKnight(gltf, images = {}) {
   const root = gltf.scene;
   // 元の丸い体・兜・マント・短い剣は外す（骨格と動作は残す）
   const old = [];
   root.traverse((o) => { if (o.isMesh) old.push(o); });
   for (const mesh of old) mesh.parent.remove(mesh);
   const bones = retarget(gltf);
-  const m = createMaterials();
+  const m = createMaterials(images);
   const B = (name) => bones[clean(name)];
   const at = (name) => B(name).getWorldPosition(new THREE.Vector3()).toArray();
   const mesh = (geometry, material) => new THREE.Mesh(geometry, material);

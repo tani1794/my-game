@@ -15,7 +15,9 @@ const SHOTS = process.argv[2] ?? path.join(ROOT, 'docs/models');
 const PORT = process.env.PORT ?? 5173;
 const CHROME = process.env.CHROME ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 
-const browser = await puppeteer.launch({ executablePath: CHROME, headless: 'new', args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
+// root で動かすとき（クラウドの作業環境など）は、Chrome のサンドボックスを外さないと起動しない
+const sandbox = process.getuid?.() === 0 ? ['--no-sandbox'] : [];
+const browser = await puppeteer.launch({ executablePath: CHROME, headless: 'new', args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', ...sandbox] });
 const page = await browser.newPage();
 page.on('pageerror', (e) => console.error('PAGE', e.message));
 page.on('console', (m) => { if (m.type() === 'error') console.error('CONSOLE', m.text()); });
@@ -26,7 +28,15 @@ const raw = await page.evaluate(async () => {
   const { buildCrownedKnight } = await import('/scripts/models/crownedKnight.js');
   const { exportGLB, toBase64 } = await import('/scripts/models/exportGlb.js');
   const gltf = await loadGLTF('/models/knight.glb');
-  const built = buildCrownedKnight(gltf);
+  // 質感の画像（Higgsfield で生成）。読めなければキャンバスの模様のまま
+  const load = (name) => new Promise((resolve) => {
+    const image = new Image();
+    image.onload = () => resolve(image);
+    image.onerror = () => resolve(null);
+    image.src = `/textures/knight/${name}.webp`;
+  });
+  const [iron, cloth, gold] = await Promise.all(['iron', 'cloth', 'gold'].map(load));
+  const built = buildCrownedKnight(gltf, { iron, cloth, gold });
   return toBase64(await exportGLB(built.scene, built.animations));
 });
 // 2) 圧縮（頂点の結合 → 画像を webp → 形を meshopt）
