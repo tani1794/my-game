@@ -27,7 +27,7 @@ test('移動範囲 28 の外には出ない', () => {
 
 // ── 主人公のキャラクター（Task 10） ──
 import * as THREE from 'three';
-import { createPlayer, armorEnvironment, capeTarget } from '../src/player.js';
+import { createPlayer } from '../src/player.js';
 
 // 戦いの状態（playerActions の出力）を模した frame
 const frame = (over = {}) => ({
@@ -68,11 +68,11 @@ function heightOf(object) {
   return box.max.y - box.min.y;
 }
 
-test('キャラクターを読み込むと、王冠の先まで2.0mにそろえて仮の体を隠す', async () => {
+test('キャラクターを読み込むと、身長1.8mにそろえて仮の体を隠す', async () => {
   const player = createPlayer(new THREE.Scene());
   await player.load('/models/knight.glb', async () => fakeKnight());
   expect(player.object.getObjectByName('placeholder').visible).toBe(false);
-  expect(heightOf(player.object.getObjectByName('character'))).toBeCloseTo(2.0, 1);
+  expect(heightOf(player.object.getObjectByName('character'))).toBeCloseTo(1.8, 1);
 });
 
 test('止まっていれば待機、ゆっくりなら歩き、速ければ走り', async () => {
@@ -86,67 +86,11 @@ test('止まっていれば待機、ゆっくりなら歩き、速ければ走�
   expect(player.currentAnimation()).toBe('Running_A');
 });
 
-test('金属の材質には空の映り込みを付け、金属でない材質には付けない', async () => {
-  const player = createPlayer(new THREE.Scene());
-  await player.load('/models/knight-crown.glb', async () => {
-    const knight = fakeKnight();
-    knight.scene.getObjectByName('Knight_Body').material.metalness = 1;
-    knight.scene.getObjectByName('Knight_Cape').material.metalness = 0;
-    return knight;
-  });
-  expect(player.object.getObjectByName('Knight_Body').material.envMap).toBe(armorEnvironment());
-  expect(player.object.getObjectByName('Knight_Cape').material.envMap).toBeNull();
-});
-
-// マントの骨（右・中・左に3節）を持つキャラクター
-function cloakedKnight() {
-  const knight = fakeKnight();
-  const chest = new THREE.Bone();
-  chest.name = 'chest';
-  chest.position.y = 1.4;
-  knight.scene.add(chest);
-  for (const chain of ['l', 'c', 'r']) {
-    let parent = chest;
-    for (let k = 1; k <= 3; k++) {
-      const bone = new THREE.Bone();
-      bone.name = `cape_${chain}_${k}`;
-      bone.position.y = k === 1 ? 0 : -0.4;
-      parent.add(bone);
-      parent = bone;
-    }
-  }
-  return knight;
-}
-
-test('走るとマントが後ろへなびき、止まると垂れ下がる', async () => {
-  const player = createPlayer(new THREE.Scene());
-  await player.load('/models/knight-crown.glb', async () => cloakedKnight());
-  const tip = player.object.getObjectByName('cape_c_3');
-  const tipZ = () => player.object.worldToLocal(tip.getWorldPosition(new THREE.Vector3())).z;
-  player.object.updateMatrixWorld(true);
-  const hanging = tipZ();
-  for (let i = 0; i < 60; i++) player.drive(1 / 60, run, [], flat);
-  player.object.updateMatrixWorld(true);
-  expect(player.capeLift()).toBeGreaterThan(0.7);
-  // 正面は +z。なびいたマントの先は後ろ（-z）へ
-  expect(tipZ()).toBeLessThan(hanging - 0.2);
-  for (let i = 0; i < 120; i++) player.drive(1 / 60, still, [], flat);
-  expect(player.capeLift()).toBeLessThan(0.05);
-});
-
-test('マントのなびく目標：止まれば0、走れば最大、倒れたら体側へ', () => {
-  expect(capeTarget(still)).toBe(0);
-  expect(capeTarget(run)).toBeCloseTo(0.95);
-  expect(capeTarget(walk)).toBeGreaterThan(0);
-  expect(capeTarget(walk)).toBeLessThan(capeTarget(run));
-  expect(capeTarget(frame({ mode: 'dead' }))).toBeLessThan(0);
-});
-
-test('マントの骨が無いモデルでも動ける', async () => {
+test('マントを青く染める', async () => {
   const player = createPlayer(new THREE.Scene());
   await player.load('/models/knight.glb', async () => fakeKnight());
-  expect(() => player.drive(0.016, run, [], flat)).not.toThrow();
-  expect(player.capeLift()).toBe(0);
+  const cape = player.object.getObjectByName('Knight_Cape');
+  expect(cape.material.color.b).toBeGreaterThan(cape.material.color.r);
 });
 
 test('読み込みに失敗しても、仮の体のまま動ける', async () => {
@@ -214,4 +158,84 @@ test('結晶獣の体の中に入り込んだら、いちばん近い外側へ�
   const out = pushOut({ x: 0.5, z: 6 }, body);
   for (const c of body) expect(Math.hypot(out.x - c.x, out.z - c.z)).toBeGreaterThanOrEqual(c.radius + 0.4 - 1e-6);
   expect(pushOut({ x: 10, z: 0 }, body)).toEqual({ x: 10, z: 0 });
+});
+
+// ── 第一章：壁（向きのある箱）と、歩ける範囲を関数で渡す ──
+test('壁の箱には入れず、壁沿いに滑る（入れないのは箱の形のとおり）', () => {
+  // 箱の端の外側は通れる
+  const short = [{ type: 'box', x: 0, z: -1, hx: 0.5, hz: 0.3, angle: 0 }];
+  expect(stepPosition({ x: 1.2, z: 0 }, { x: 0, z: -1 }, 0.5, short).z).toBe(-0.5);
+  const wall = [{ type: 'box', x: 0, z: -1, hx: 3, hz: 0.3, angle: 0 }];
+  expect(stepPosition({ x: 0, z: 0 }, { x: 0, z: -1 }, 0.5, wall)).toEqual({ x: 0, z: 0 });
+  const slid = stepPosition({ x: 0, z: 0 }, { x: Math.SQRT1_2, z: -Math.SQRT1_2 }, 0.6, wall);
+  expect(slid.x).toBeGreaterThan(0);
+  expect(slid.z).toBe(0);
+});
+
+test('斜めに置いた壁も、向きどおりに塞ぐ', () => {
+  // 進む向き（右前）に垂直な壁（長さ 6、厚み 0.6）。原点の右前 1.4m の所
+  const wall = [{ type: 'box', x: 1, z: -1, hx: 3, hz: 0.3, angle: -Math.PI / 4 }];
+  const next = stepPosition({ x: 0, z: 0 }, { x: Math.SQRT1_2, z: -Math.SQRT1_2 }, 1, wall);
+  expect(Math.hypot(next.x - 1, next.z + 1)).toBeGreaterThan(0.6);
+});
+
+test('歩ける範囲を関数で渡すと、その外へは出ない', () => {
+  const inside = (x, z) => x < 5 && z > -100;
+  expect(stepPosition({ x: 4.8, z: 0 }, { x: 1, z: 0 }, 0.5, [], inside).x).toBe(4.8);
+  expect(stepPosition({ x: 40, z: 0 }, { x: 0, z: -1 }, 0.5, [], () => true).z).toBe(-0.5);
+});
+
+test('箱に入り込んだら、いちばん近い外側へ押し出す', () => {
+  const wall = [{ type: 'box', x: 0, z: 0, hx: 2, hz: 0.3, angle: 0 }];
+  const out = pushOut({ x: 0.5, z: 0.1 }, wall);
+  expect(out.x).toBeCloseTo(0.5);
+  expect(out.z).toBeCloseTo(0.7);
+});
+
+// 王冠の騎士：メートルで作ったモデル（身長を合わせ直さない）、マントの骨、前垂れ
+function fakeCrowned() {
+  const scene = new THREE.Group();
+  const node = new THREE.Group();
+  node.userData = { nativeScale: true, animationSpeed: { Walking_A: 0.6, Running_A: 0.65 } };
+  const body = new THREE.Mesh(new THREE.BoxGeometry(0.5, 2.1, 0.4), new THREE.MeshStandardMaterial());
+  body.position.y = 1.05;
+  node.add(body);
+  let parent = node;
+  for (let i = 0; i <= 4; i++) {
+    const bone = new THREE.Bone();
+    bone.name = `cape${i}`;
+    parent.add(bone);
+    parent = bone;
+  }
+  const tabard = new THREE.Group();
+  tabard.name = 'tabard';
+  node.add(tabard);
+  scene.add(node);
+  const animations = ['Idle', 'Walking_A', 'Running_A'].map((name) => new THREE.AnimationClip(name, 1, []));
+  return { scene, animations };
+}
+
+test('メートルで作ったモデル（王冠の騎士）は、身長を合わせ直さない', async () => {
+  const player = createPlayer(new THREE.Scene());
+  await player.load('/models/knight-crowned.glb', async () => fakeCrowned());
+  expect(heightOf(player.object.getObjectByName('character'))).toBeCloseTo(2.1, 2);
+});
+
+test('脚の長いモデルは、歩き・走りの動作をゆっくり再生する（足が滑らないように）', async () => {
+  const player = createPlayer(new THREE.Scene());
+  await player.load('/models/knight-crowned.glb', async () => fakeCrowned());
+  player.drive(0.016, run, [], flat);
+  expect(player.actionFor('Running_A').timeScale).toBeCloseTo(0.65);
+  player.drive(0.016, walk, [], flat);
+  expect(player.actionFor('Walking_A').timeScale).toBeCloseTo(0.3);
+});
+
+test('走るとマントが後ろへなびき、止まると戻る', async () => {
+  const player = createPlayer(new THREE.Scene());
+  await player.load('/models/knight-crowned.glb', async () => fakeCrowned());
+  for (let i = 0; i < 60; i++) player.drive(1 / 60, run, [], flat);
+  const lifted = player.object.getObjectByName('cape1').rotation.x;
+  expect(lifted).toBeGreaterThan(0.15);
+  for (let i = 0; i < 180; i++) player.drive(1 / 60, still, [], flat);
+  expect(Math.abs(player.object.getObjectByName('cape1').rotation.x)).toBeLessThan(0.08);
 });

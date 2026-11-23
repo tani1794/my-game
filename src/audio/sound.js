@@ -5,8 +5,11 @@ import { asset } from '../paths.js';
 
 const MASTER = 0.8;
 const GROUP = { player: 0.7, beast: 0.9, ui: 0.4 };
-const AMBIENT = 0.25;
-const MUSIC = 0.35;
+// 曲と風：耳の聞こえ方（A 特性）で、風が曲の 40% になるように合わせた値
+const AMBIENT = 0.15;
+const MUSIC = 0.5;
+// 音ごとの大きさの調整（負けた音は、曲と同じくらいまで下げる）
+const VOICE = { lose: 0.45 };
 // 結晶獣の音は離れるほど小さく：6m 以内は 1、25m で 0.4（その先も 0.4）
 const NEAR = 6;
 const FAR = 25;
@@ -68,6 +71,8 @@ export function createSound({
       if (!response.ok) throw new Error(`${response.status}`);
       const data = await response.arrayBuffer();
       buffers.set(name, await ensureContext().decodeAudioData(data));
+      // 待っている曲なら、ほかの音の読み込みを待たずにすぐ始める
+      if (!music && wantedMusic?.name === name) startWantedMusic(1);
     } catch (error) {
       // 読めない音は鳴らさずに続ける
       console.warn(`効果音を読み込めませんでした: ${name}`, error);
@@ -109,12 +114,12 @@ export function createSound({
     }
 
     const gain = ctx.createGain();
-    gain.gain.value = (GROUP[cue.group] ?? 1) * distanceGain(cue.distance);
+    gain.gain.value = (GROUP[cue.group] ?? 1) * (VOICE[cue.name] ?? 1) * distanceGain(cue.distance);
     gain.connect(master);
 
     const source = ctx.createBufferSource();
     source.buffer = buffer;
-    source.playbackRate.value = 1 + (random() * 2 - 1) * PITCH_SPREAD;
+    source.playbackRate.value = (cue.rate ?? 1) * (1 + (random() * 2 - 1) * PITCH_SPREAD);
     source.connect(gain);
     // 鳴り終わったら切り離す（長い戦いで音の部品が溜まらないように）
     source.onended = () => {
@@ -198,6 +203,34 @@ export function createSound({
     fadeOutMusic(fade);
   }
 
+  // 遠くで鳴る鐘（記憶の場面）。素材がないので、倍音の違う正弦波を重ね、ゆっくり消えるように合成する
+  function bell() {
+    if (!unlocked || suspended || isMuted || ctx.state !== 'running' || !ctx.createOscillator) return;
+    const now = ctx.currentTime;
+    const base = 196;
+    for (const [ratio, level, decay] of [[1, 0.5, 4.5], [2.01, 0.25, 3], [2.76, 0.18, 2.2], [5.4, 0.08, 1.2]]) {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.value = base * ratio;
+      gain.gain.setValueAtTime(0, now);
+      gain.gain.linearRampToValueAtTime(level * 0.35, now + 0.02);
+      gain.gain.exponentialRampToValueAtTime?.(0.0001, now + decay);
+      osc.connect(gain);
+      gain.connect(master);
+      osc.onended = () => {
+        const index = voices.indexOf(osc);
+        if (index >= 0) voices.splice(index, 1);
+        osc.disconnect();
+        gain.disconnect();
+      };
+      osc.start(now);
+      osc.stop(now + decay + 0.1);
+      // stopAll で止められるよう、鳴っている音の一覧に入れる
+      voices.push(osc);
+    }
+  }
+
   function setMuted(value) {
     isMuted = value;
     if (master) master.gain.value = isMuted ? 0 : MASTER;
@@ -219,5 +252,5 @@ export function createSound({
     if (unlocked) ctx?.resume();
   }
 
-  return { unlock, load, play, stopAll, startAmbient, playMusic, stopMusic, setMuted, muted: () => isMuted, suspend, resume, loaded: () => buffers.size };
+  return { unlock, load, play, bell, stopAll, startAmbient, playMusic, stopMusic, setMuted, muted: () => isMuted, suspend, resume, loaded: () => buffers.size };
 }

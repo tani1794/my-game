@@ -29,6 +29,36 @@ const LOOK_RETURN_SPEED = LOOK_AROUND / 0.5; // 指を離すと0.5秒で戻る
 const LAG_TIME = 0.07; // 回避中の遅れ（約0.2秒で追いつく）
 const SHAKE_TIME = 0.2;
 const SHAKE_AMOUNT = 0.15;
+// 壁で寄ったあと、元の距離へ戻る速さ（1秒に何 m）
+const ZOOM_RETURN_SPEED = 3;
+const GROUND_CLEARANCE = 0.4;
+// 壁際では、壁の手前まで寄れるように小さく（近すぎるときは、物語側で主人公を隠す）
+const MIN_DISTANCE = 0.35;
+
+// 遮る物の手前までの距離（注視点からカメラまでの長さで表す。遮る物がなければ Infinity）。
+// 注視点（肩越しで主人公の右）だけでなく、主人公の胸と頭からも線を引き、カメラの位置とそのまわり（上下左右に radius）へ向ける。
+// 中心の1本だけでは、主人公の体だけを隠す岩や、画面の端・near plane にかかる壁を見落とすため。
+// cast(from, dir, far) → from から dir へ far までに当たった距離（なければ Infinity）
+export function cameraClearance({ position, lookAt, focus, cast, radius = 0.3, margin = 0.35 }) {
+  const full = position.distanceTo(lookAt);
+  const back = new THREE.Vector3().subVectors(position, lookAt).normalize();
+  const right = new THREE.Vector3().crossVectors(back, UP).normalize();
+  const up = new THREE.Vector3().crossVectors(right, back).normalize();
+  const origins = [lookAt, new THREE.Vector3(focus.x, focus.y + 1.0, focus.z), new THREE.Vector3(focus.x, focus.y + 1.7, focus.z)];
+  const targets = [position, ...[right, up].flatMap((axis) => [1, -1].map((side) => position.clone().addScaledVector(axis, radius * side)))];
+  const dir = new THREE.Vector3();
+  let limit = Infinity;
+  for (const from of origins) {
+    for (const to of targets) {
+      dir.subVectors(to, from);
+      const length = dir.length();
+      const hit = cast(from, dir.normalize(), length);
+      if (hit < length) limit = Math.min(limit, full * Math.max(0, (hit - margin) / length));
+    }
+  }
+  return limit;
+}
+const UP = new THREE.Vector3(0, 1, 0);
 
 // 主人公の後ろから結晶獣を見る yaw（カメラは主人公から見て結晶獣の反対側）
 export function lockYaw(player, beast) {
@@ -50,6 +80,7 @@ export function createCameraRig() {
   let shakeTime = 0;
   const follow = new THREE.Vector3();
   let hasFollow = false;
+  let distance = DISTANCE;
 
   function drag(dx, dy) {
     dragging = true;
@@ -76,7 +107,9 @@ export function createCameraRig() {
     shakeStrength = strength;
   }
 
-  function update(target, dt) {
+  // options.limit(lookAt, position, focus) → 注視点からカメラまでで、遮る物の手前までの距離（なければ Infinity）。focus は主人公の足もと
+  // options.ground(x, z) → その場所の地面の高さ。カメラは地面より上に置く
+  function update(target, dt, options = {}) {
     // 回避中は、少し遅れて主人公を追う
     if (!hasFollow || !lag) follow.copy(target);
     else follow.lerp(target, 1 - Math.exp(-dt / LAG_TIME));
@@ -93,7 +126,15 @@ export function createCameraRig() {
     }
 
     const viewYaw = wrap(yaw + lookOffset);
-    const pose = cameraPose(follow, viewYaw, pitch, DISTANCE, SHOULDER);
+    let pose = cameraPose(follow, viewYaw, pitch, DISTANCE, SHOULDER);
+    // 壁や幹があれば、すぐにその手前まで寄る。なくなったら、ゆっくり戻る
+    const allowed = options.limit ? Math.max(MIN_DISTANCE, Math.min(DISTANCE, options.limit(pose.lookAt, pose.position, follow))) : DISTANCE;
+    distance = allowed < distance ? allowed : Math.min(allowed, distance + ZOOM_RETURN_SPEED * dt);
+    if (distance < DISTANCE) pose = cameraPose(follow, viewYaw, pitch, distance, SHOULDER * (distance / DISTANCE));
+    if (options.ground) {
+      const floor = options.ground(pose.position.x, pose.position.z) + GROUND_CLEARANCE;
+      if (pose.position.y < floor) pose.position.y = floor;
+    }
 
     // 揺れ：0.2 秒で弱まって消える
     if (shakeLeft > 0) {
@@ -116,6 +157,8 @@ export function createCameraRig() {
     setLag: (value) => { lag = value; },
     update,
     yaw: () => wrap(yaw + lookOffset),
+    setYaw: (value) => { yaw = wrap(value); lookOffset = 0; },
+    setPitch: (value) => { pitch = THREE.MathUtils.clamp(value, PITCH_MIN, PITCH_MAX); },
     locked: () => lock !== null,
   };
 }
@@ -161,8 +204,8 @@ export function createFollowCamera(canvas) {
   canvas.addEventListener('pointercancel', release);
   canvas.addEventListener('lostpointercapture', release);
 
-  function update(target, dt = 0) {
-    const pose = rig.update(target, dt);
+  function update(target, dt = 0, options = {}) {
+    const pose = rig.update(target, dt, options);
     camera.position.copy(pose.position);
     camera.lookAt(pose.lookAt);
   }
@@ -180,6 +223,8 @@ export function createFollowCamera(canvas) {
   return {
     camera,
     yaw: rig.yaw,
+    setYaw: rig.setYaw,
+    setPitch: rig.setPitch,
     update,
     resize,
     clear,

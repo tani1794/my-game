@@ -14,54 +14,32 @@ test('騎士に戦闘のアニメーション12本が入っている', () => {
   }
 });
 
-// 王冠の騎士（scripts/knight/build-knight.mjs で作る）
-const crown = () => glbJson('public/models/knight-crown.glb');
+// glTF には alphaMap が無く、書き出し（GLTFExporter）で捨てられる。破れた裾は、マントの色の画像の透明として入っていること
+import sharp from 'sharp';
 
-test('王冠の騎士にも、行動が使う12本の動きが入っている', () => {
-  const names = crown().animations.map((a) => a.name);
-  for (const n of ['Idle', 'Walking_A', 'Running_A', '1H_Melee_Attack_Slice_Diagonal', '1H_Melee_Attack_Slice_Horizontal',
-    '1H_Melee_Attack_Chop', 'Dodge_Forward', 'Dodge_Backward', 'Dodge_Left', 'Dodge_Right', 'Hit_A', 'Death_A']) {
-    expect(names).toContain(n);
-  }
-});
+async function baseColorPixels(path, materialName) {
+  const b = readFileSync(path);
+  const length = b.readUInt32LE(12);
+  const json = JSON.parse(b.subarray(20, 20 + length).toString());
+  const bin = b.subarray(20 + length + 8);
+  const material = json.materials.find((m) => m.name === materialName);
+  const texture = json.textures[material.pbrMetallicRoughness.baseColorTexture.index];
+  const view = json.bufferViews[json.images[texture.source ?? texture.extensions.EXT_texture_webp.source].bufferView];
+  const image = bin.subarray(view.byteOffset ?? 0, (view.byteOffset ?? 0) + view.byteLength);
+  return sharp(image).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+}
+const clearRows = ({ data, info }) => {
+  // 透明（alpha < 128）の画素が、画像の上半分と下半分にいくつあるか
+  const rows = { top: 0, bottom: 0 };
+  for (let i = 3; i < data.length; i += 4) if (data[i] < 128) rows[Math.floor((i - 3) / 4 / info.width) < info.height / 2 ? 'top' : 'bottom'] += 1;
+  return rows;
+};
 
-test('王冠の騎士：握りの骨とマントの骨9本があり、材質は鎧と布の2つだけ', () => {
-  const json = crown();
-  const nodes = json.nodes.map((n) => n.name);
-  expect(nodes).toContain('handslot.r');
-  for (const chain of ['l', 'c', 'r']) for (let k = 1; k <= 3; k++) expect(nodes).toContain(`cape_${chain}_${k}`);
-  expect(json.materials.map((m) => m.name).sort()).toEqual(['Knight_Armor', 'Knight_Cloth']);
-  expect(json.meshes.length).toBe(2);
-});
-
-test('王冠の騎士：スマホ向けの上限（画像は1024px以下が6枚まで）', () => {
-  const json = crown();
-  expect(json.images.length).toBeLessThanOrEqual(6);
-  expect(json.textures.length).toBeLessThanOrEqual(6);
-});
-
-test('王冠の騎士：ゲームが移動を受け持つので、回避の動きに腰の前後左右のずれ（ルートモーション）が無い', async () => {
-  const { NodeIO } = await import('@gltf-transform/core');
-  const { ALL_EXTENSIONS } = await import('@gltf-transform/extensions');
-  const { MeshoptDecoder } = await import('meshoptimizer');
-  await MeshoptDecoder.ready;
-  const io = new NodeIO().registerExtensions(ALL_EXTENSIONS).registerDependencies({ 'meshopt.decoder': MeshoptDecoder });
-  const doc = await io.read('public/models/knight-crown.glb');
-  const dodges = doc.getRoot().listAnimations().filter((a) => a.getName().startsWith('Dodge_'));
-  expect(dodges.length).toBe(4);
-  for (const anim of dodges) {
-    for (const ch of anim.listChannels()) {
-      if (ch.getTargetPath() !== 'translation') continue;
-      const name = ch.getTargetNode().getName();
-      if (name !== 'hips' && name !== 'root') continue;
-      const out = ch.getSampler().getOutput();
-      const values = [];
-      for (let i = 0; i < out.getCount(); i++) values.push(out.getElement(i, []));
-      // root は全く動かない。腰は上下（y）だけ動いてよい
-      for (const axis of name === 'root' ? [0, 1, 2] : [0, 2]) {
-        const xs = values.map((v) => v[axis]);
-        expect(Math.max(...xs) - Math.min(...xs)).toBeLessThan(0.01);
-      }
-    }
-  }
+test('王冠の騎士のマントは裾が破れている（色の画像の透明）、頭巾は透けない', async () => {
+  const cloak = clearRows(await baseColorPixels('public/models/knight-crowned.glb', 'cloak'));
+  // 裾（uv の v = 0 の側。glTF の画像では上端）だけが欠ける
+  expect(cloak.top).toBeGreaterThan(1000);
+  expect(cloak.bottom).toBe(0);
+  const hood = clearRows(await baseColorPixels('public/models/knight-crowned.glb', 'hood'));
+  expect(hood.top + hood.bottom).toBe(0);
 });

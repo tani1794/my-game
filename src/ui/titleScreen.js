@@ -10,6 +10,9 @@ function formatSeconds(seconds) {
 
 export function createTitleScreen(root, { image, logo = null }) {
   const callbacks = [];
+  const awakenCallbacks = [];
+  // はじめの1回：iPhone は画面に触れるまで音を出せないので、1回目のタップは音を有効にするだけにする
+  let prelude = false;
 
   const screen = document.createElement('div');
   screen.className = 'title-screen';
@@ -52,14 +55,42 @@ export function createTitleScreen(root, { image, logo = null }) {
 
   best.append(bestLabel, ' ', bestTime);
 
+  // はじめから（保存があるときだけ）。記録が消えるので、2回押したときだけ
+  const newGame = document.createElement('button');
+  newGame.type = 'button';
+  newGame.className = 'title-new-game';
+  newGame.hidden = true;
+  newGame.textContent = 'はじめから';
+  const newGameCallbacks = [];
+  let armed = null;
+  newGame.addEventListener('click', (event) => {
+    event.stopPropagation();
+    if (!armed) {
+      newGame.textContent = 'もう一度押すと最初から（記録は消えます）';
+      armed = setTimeout(() => { armed = null; newGame.textContent = 'はじめから'; }, 4000);
+      return;
+    }
+    clearTimeout(armed);
+    armed = null;
+    newGame.textContent = 'はじめから';
+    newGame.hidden = true;
+    for (const callback of [...newGameCallbacks]) callback();
+  });
+
   const notice = document.createElement('div');
   notice.className = 'title-notice';
   notice.hidden = true;
 
-  screen.append(blur, art, logoImage, start, best, notice);
+  screen.append(blur, art, logoImage, start, best, newGame, notice);
   root.append(screen);
 
   function begin() {
+    if (prelude) {
+      prelude = false;
+      start.textContent = 'TAP TO BEGIN';
+      for (const callback of [...awakenCallbacks]) callback();
+      return;
+    }
     for (const callback of [...callbacks]) {
       callback();
     }
@@ -113,6 +144,24 @@ export function createTitleScreen(root, { image, logo = null }) {
     showNotice(message) {
       notice.textContent = message;
       notice.hidden = false;
+    },
+
+    // on のあいだは TAP TO AWAKEN を出し、1回目のタップで onAwaken を呼んで TAP TO BEGIN に変える
+    setPrelude(on) {
+      prelude = Boolean(on);
+      start.textContent = prelude ? 'TAP TO AWAKEN' : 'TAP TO BEGIN';
+    },
+
+    onAwaken(callback) {
+      awakenCallbacks.push(callback);
+    },
+
+    setNewGame(visible) {
+      newGame.hidden = !visible;
+    },
+
+    onNewGame(callback) {
+      newGameCallbacks.push(callback);
     },
 
     onStart(callback) {

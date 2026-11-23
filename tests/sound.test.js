@@ -105,6 +105,15 @@ test('高さは 0.94〜1.06 の範囲でずらす', async () => {
   }
 });
 
+test('rate で音の高さを指定できる（共鳴器の低い・中ほど・高い音）。ずらしは同じ幅', async () => {
+  const { sound, sources, ctx } = await ready();
+  ctx.currentTime += 1;
+  sound.play({ name: 'hit', group: 'ui', rate: 2 });
+  const last = started(sources).at(-1);
+  expect(last.playbackRate.value).toBeGreaterThanOrEqual(2 * 0.94);
+  expect(last.playbackRate.value).toBeLessThanOrEqual(2 * 1.06);
+});
+
 test('同じ音は 0.04 秒以内に重ねない', async () => {
   const { sound, sources, ctx } = await ready();
   sound.play({ name: 'hit', group: 'beast', distance: 1 });
@@ -226,7 +235,7 @@ test('曲は繰り返し再生し、繰り返す範囲を指定できる。音�
   expect(source.start).toHaveBeenCalled();
   const gain = audio.gains[audio.gains.length - 1];
   expect(gain.gain.value).toBe(0);
-  expect(gain.gain.ramps).toContainEqual({ value: 0.35, time: 11 });
+  expect(gain.gain.ramps).toContainEqual({ value: 0.5, time: 11 });
 });
 
 test('別の曲へ切り替えると、前の曲は fade 秒で消えて止まる', async () => {
@@ -283,4 +292,70 @@ test('曲を止めたあとは、準備ができても始めない', async () =>
   await sound.load(['music-d']);
   sound.unlock();
   expect(audio.sources.filter((s) => s.loop && s.start.mock.calls.length > 0)).toHaveLength(0);
+});
+
+test('曲は、ほかの音の読み込みを待たず、その曲が読めたらすぐ始める', async () => {
+  const audio = fakeAudio();
+  let releaseSlow;
+  const slow = new Promise((resolve) => { releaseSlow = resolve; });
+  const fetch = async (url) => {
+    if (url.includes('slow')) await slow;
+    return { ok: true, arrayBuffer: async () => new ArrayBuffer(8) };
+  };
+  const sound = createSound({ context: () => audio.ctx, fetch, storage: memoryStorage() });
+  sound.unlock();
+  sound.playMusic('music-d', { loopStart: 1, loopEnd: 2 });
+  const loading = sound.load(['slow-effect', 'music-d']);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(audio.sources.some((s) => s.loop && s.loopEnd === 2 && s.start.mock.calls.length > 0)).toBe(true);
+  releaseSlow();
+  await loading;
+});
+
+test('風は曲の 40% の聞こえ方：音量 0.15（曲は 0.5）', async () => {
+  const { sources, gains, sound } = await ready(['wind']);
+  sound.startAmbient('wind');
+  expect(sources.some((s) => s.loop && s.start.mock.calls.length > 0)).toBe(true);
+  expect(gains[gains.length - 1].gain.value).toBeCloseTo(0.15);
+});
+
+test('負けた音（lose）は、ほかの画面の音より小さく鳴らす', async () => {
+  const { gains, sound, ctx } = await ready(['lose', 'click']);
+  sound.play({ name: 'click', group: 'ui' });
+  const click = voiceGain(gains);
+  ctx.currentTime = 1;
+  sound.play({ name: 'lose', group: 'ui' });
+  expect(voiceGain(gains)).toBeCloseTo(click * 0.45);
+});
+
+test('鐘：素材なしで合成して鳴らす（音が動いているときだけ）', async () => {
+  const { ctx, sound } = await ready(['hit']);
+  const oscillators = [];
+  ctx.createOscillator = () => {
+    const osc = { type: 'sine', frequency: { value: 0 }, connect: vi.fn(() => osc), start: vi.fn(), stop: vi.fn(), disconnect: vi.fn(), onended: null };
+    oscillators.push(osc);
+    return osc;
+  };
+  ctx.state = 'suspended';
+  sound.bell();
+  expect(oscillators).toHaveLength(0);
+  ctx.state = 'running';
+  sound.bell();
+  expect(oscillators.length).toBeGreaterThanOrEqual(3);
+  expect(oscillators.every((o) => o.start.mock.calls.length === 1 && o.stop.mock.calls.length === 1)).toBe(true);
+});
+
+test('鐘も stopAll で止まる（タイトルへ戻ったら鳴り続けない）', async () => {
+  const { ctx, sound } = await ready(['hit']);
+  const oscillators = [];
+  ctx.createOscillator = () => {
+    const osc = { type: 'sine', frequency: { value: 0 }, connect: vi.fn(() => osc), start: vi.fn(), stop: vi.fn(), disconnect: vi.fn(), onended: null };
+    oscillators.push(osc);
+    return osc;
+  };
+  ctx.state = 'running';
+  sound.bell();
+  sound.stopAll();
+  expect(oscillators.every((o) => o.stop.mock.calls.length === 2)).toBe(true);
 });
