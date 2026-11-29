@@ -13,11 +13,12 @@ Web 版（ブランチ `chapter2`、675b1c2 時点）の内容を、ターミナ
 | 進行役（エリアごとの決まりを受け取る） | `src/story/director.js` | `tests/director.test.js` | ■ `crown/story/director.py` |
 | 会話（自動送り：1行 1.4 秒＋1文字 0.09 秒、タップ送りの場面、スキップ） | `src/story/script.js`・`src/ui/storyHud.js` | `tests/storyHud.test.js` | ■ `crown/story/script.py`（第一章）・`crown/ui.py`（会話の枠）。履歴の板と暗転は未 |
 | ダメージの式（攻撃力 × 技の倍率 × 防御の係数 × 弱点・会心・防御中。攻撃力は進化前 10・誓剣ルーメン 35） | `src/combat/damage.js` | `tests/damage.test.js` | ■ `crown/story/damage.py` |
-| 主人公の行動（移動・3段攻撃・回避・のけぞり・スタミナ） | `src/combat/playerActions.js` | `tests/playerActions.test.js` | ■ `crown/story/player_actions.py`（物語で使う。単独の戦い `combat.py` は元の数値のまま） |
+| 主人公の行動（移動・3段攻撃・回避・のけぞり・スタミナ） | `src/combat/playerActions.js` | `tests/playerActions.test.js` | ■ `crown/story/player_actions.py`（物語と「結晶獣と戦う」の両方で使う） |
 | 敵の共通の頭脳（予兆 → 攻撃 → 隙、回り込み、飛行、正面の装甲、背中の弱点、盾、詠唱、糸、突進） | `src/story/enemy.js` | `tests/enemy.test.js` | ■ `crown/story/enemy.py`（攻撃の形は `shapes.py`） |
 | 群れのまとめ役（同じ攻撃は一度だけ当たる、糸で遅くなる、精鋭の撃破記録） | `src/areas/foes.js` | `tests/foes.test.js` | ■ `crown/story/foes.py` |
 | 地図の部品（重なる床・坂・仕掛けで出る床・消える壁） | `src/areas/kit.js` | `tests/kit.test.js` | ■ `crown/story/kit.py` |
-| ボス戦の頭脳（結晶獣の頭脳＋ダメージの式） | `src/areas/bossLogic.js`・`src/combat/beastBrain.js` | `tests/beastBrain.test.js`・`tests/bossLogic.test.js` | ■ `crown/story/beast_brain.py`・`boss_logic.py`（乱数 mulberry32 も同じ数が出る）。単独の戦いの結晶獣は元の簡易版のまま |
+| ボス戦の頭脳（結晶獣の頭脳＋ダメージの式） | `src/areas/bossLogic.js`・`src/combat/beastBrain.js` | `tests/beastBrain.test.js`・`tests/bossLogic.test.js` | ■ `crown/story/beast_brain.py`・`boss_logic.py`（乱数 mulberry32 も同じ数が出る） |
+| 結晶獣との戦い（「結晶獣と戦う」） | `src/combat/battle.js` | `tests/battle.test.js` | ■ `crown/story/battle.py`・`crown/arena.py`（今までの簡易版 `combat.py` は外した）。自動の操作役の釣り合いのテスト（`tests/balance.test.js`）は未 |
 | 一時停止（続ける・チェックポイントからやり直す・タイトルへ） | `src/ui/pauseMenu.js` | `tests/pauseMenu.test.js` | ■ 物語：続ける・チェックポイントからやり直す・タイトルへ／戦い：続ける・やり直す・タイトルへ（音と画質の切り替えはターミナルにないので除く） |
 | 場面の切り替え（タイトル → 物語 → エリア → 戦い → 章の終わり） | `src/game/flow.js`・`src/main.js` | `tests/flow.test.js` | △ 流れの表は ■ `crown/story/flow.py`。タイトル → 物語 ⇄ 一時停止、タイトル → 戦い は動く。エリアと章の終わりは地図ができてから（段階2〜） |
 

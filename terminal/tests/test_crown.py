@@ -6,7 +6,8 @@ import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
 
-from crown import combat  # noqa: E402
+from crown.arena import ARENA_RADIUS, Arena  # noqa: E402
+from crown.field import Field  # noqa: E402
 from crown.font import measure  # noqa: E402
 from crown.game import Game  # noqa: E402
 from crown.keyboard import Held, parse  # noqa: E402
@@ -102,137 +103,67 @@ class KeyboardTest(unittest.TestCase):
         self.assertEqual(held.move(1.5), (0, 0), '上を離せば両方とも止まる')
 
 
-def step(battle, seconds, move=(0, 0), **controls):
+def drive(arena, seconds, move=(0, 0), keys=()):
+    """押したキーは最初の1フレームだけ"""
     dt = 1 / 60
-    events = []
     first = True
-    for _ in range(max(1, int(round(seconds / dt)))):
-        kwargs = dict(controls)
-        if not first:
-            kwargs.pop('attack', None)
-            kwargs.pop('dodge', None)
-        events += battle.update(dt, move=move, **kwargs)
+    for _ in range(int(round(seconds / dt))):
+        arena.update(dt, list(keys) if first else [], move)
         first = False
-    return events
+    return arena.result
 
 
-class CombatTest(unittest.TestCase):
-    def calm(self, battle):
-        battle.beast.state = 'stagger'  # 攻撃してこない
-        battle.beast.timer = 99
-        return battle
+class ArenaTest(unittest.TestCase):
+    """「結晶獣と戦う」の場：決まりは Web 版（tests/test_battle.py）。ここでは画面の側の動きを確かめる"""
 
-    def near(self):
-        battle = self.calm(combat.Battle(300, 200, seed=1))
-        b, p = battle.beast, battle.player
-        p.x, p.y = b.x - combat.BODY_RX - 8, b.y
-        p.facing = 0.0
-        return battle
+    def make(self):
+        return Arena(Field(120, 72, seed=1), seed=1)
 
-    def test_three_hit_combo_damage(self):
-        battle = self.near()
-        hurt = []
+    def test_starts_like_web(self):
+        arena = self.make()
+        self.assertEqual(arena.pos, {'x': 0.0, 'z': 6.0})
+        self.assertEqual(arena.result['beast']['position'], {'x': 0, 'z': -6})
+        self.assertEqual(arena.result['player']['hp'], 100)
+
+    def test_walks_three_meters_per_second(self):
+        arena = self.make()
+        x0 = arena.pos['x']
+        drive(arena, 1.0, move=(1, 0))
+        self.assertAlmostEqual(arena.pos['x'] - x0, 3.0, delta=0.1)
+        z0 = arena.pos['z']
+        x1 = arena.pos['x']
+        drive(arena, 1.0, move=(1, 1))
+        self.assertAlmostEqual(math.hypot(arena.pos['x'] - x1, arena.pos['z'] - z0), 3.0, delta=0.1, msg='斜めでも速くならない')
+
+    def test_cannot_leave_the_ring(self):
+        arena = self.make()
+        drive(arena, 8.0, move=(1, 0))
+        self.assertLessEqual(math.hypot(arena.pos['x'], arena.pos['z']), ARENA_RADIUS + 1e-9)
+
+    def test_combo_damage_matches_web(self):
+        arena = self.make()
+        arena.pos = {'x': 0.0, 'z': 0.5}
+        damages = []
         for _ in range(3):
-            hurt += [e for e in step(battle, 0.6, attack=True) if e[0] == 'beast_hurt']
-        # よろめき中は1.5倍
-        self.assertEqual([e[1] for e in hurt], [15.0, 18.0, 33.0])
+            for _ in range(36):
+                r = arena.update(1 / 60, ['attack'] if not damages or len(damages) < 3 else [], (0, 0))
+                damages += [e['damage'] for e in r['events'] if e['type'] == 'beastHit']
+            arena.pos = {'x': 0.0, 'z': 0.5}
+        self.assertEqual(damages[:3], [10, 12, 22])
 
-    def test_one_hit_per_swing(self):
-        battle = self.near()
-        hurt = [e for e in step(battle, 0.42, attack=True) if e[0] == 'beast_hurt']
-        self.assertEqual(len(hurt), 1)
+    def test_player_is_pushed_out_of_the_beast(self):
+        arena = self.make()
+        arena.pos = {'x': 0.0, 'z': -6.0}
+        drive(arena, 0.05)
+        for c in arena.colliders():
+            self.assertGreaterEqual(math.hypot(arena.pos['x'] - c['x'], arena.pos['z'] - c['z']), c['radius'] + 0.4 - 1e-6)
 
-    def test_swing_misses_when_facing_away(self):
-        battle = self.near()
-        battle.player.x -= 14
-        battle.player.facing = math.pi
-        hurt = [e for e in step(battle, 0.42, attack=True, move=(-1, 0)) if e[0] == 'beast_hurt']
-        self.assertEqual(hurt, [])
-
-    def test_attack_turns_toward_beast_when_no_input(self):
-        battle = self.near()
-        battle.player.facing = math.pi
-        step(battle, 0.05, attack=True)
-        self.assertAlmostEqual(battle.player.facing, 0.0, places=3)
-
-    def test_walks_in_two_dimensions(self):
-        battle = self.calm(combat.Battle(300, 200, seed=1))
-        p = battle.player
-        x0, y0 = p.x, p.y
-        step(battle, 0.5, move=(0, -1))
-        self.assertAlmostEqual(p.x, x0, places=3)
-        self.assertLess(p.y, y0 - 15)
-        self.assertAlmostEqual(p.facing, -math.pi / 2, places=3)
-        x1, y1 = p.x, p.y
-        step(battle, 0.5, move=(1, 1))
-        speed = math.hypot(p.x - x1, p.y - y1) / 0.5
-        self.assertAlmostEqual(speed, combat.WALK_SPEED, delta=2, msg='斜めでも速くならない')
-
-    def test_dodge_costs_stamina_and_avoids_slam(self):
-        battle = combat.Battle(300, 200, seed=1)
-        b, p = battle.beast, battle.player
-        b.side = -1
-        cx, cy = b.slam_center()
-        p.x, p.y = cx, cy
-        b.state = 'slam_wind'
-        b.timer = 0.05
-        step(battle, 0.02, dodge=True, move=(0, 1))
-        self.assertEqual(p.state, 'dodge')
-        self.assertLess(p.stamina, combat.MAX_STAMINA)
-        p.x, p.y = cx, cy  # 範囲の中にいても、回避の無敵中なら当たらない
-        step(battle, 0.1)
-        self.assertEqual(p.hp, combat.MAX_HP)
-
-    def test_slam_hits_when_standing_in_circle(self):
-        battle = combat.Battle(300, 200, seed=1)
-        b, p = battle.beast, battle.player
-        b.side = -1
-        p.x, p.y = b.slam_center()
-        b.state = 'slam_wind'
-        b.timer = 0.01
-        step(battle, 0.02)
-        self.assertEqual(p.hp, combat.MAX_HP - combat.SLAM_DAMAGE)
-
-    def test_rain_marker_hits_only_nearby(self):
-        battle = self.calm(combat.Battle(300, 200, seed=1))
-        p = battle.player
-        battle.beast.markers = [[p.x + 3, p.y, 0.01], [p.x + 60, p.y, 0.01]]
-        step(battle, 0.02)
-        self.assertEqual(p.hp, combat.MAX_HP - combat.RAIN_DAMAGE)
-
-    def test_charge_runs_toward_player_in_2d(self):
-        battle = combat.Battle(300, 200, seed=1)
-        b, p = battle.beast, battle.player
-        p.x, p.y = b.x - 80, b.y + 40
-        battle.rng.random = lambda: 0.1  # 遠いので突進を選ぶ
-        b.timer = 0.0
-        step(battle, 0.02)
-        self.assertEqual(b.state, 'charge_wind')
-        ux, uy = b.charge_dir
-        self.assertLess(ux, 0)
-        self.assertGreater(uy, 0)
-
-    def test_outcomes(self):
-        battle = self.near()
-        battle.beast.hp = 5
-        step(battle, 0.5, attack=True)
-        self.assertEqual(battle.outcome, 'won')
-        self.assertEqual(battle.beast.state, 'dead')
-
-        battle = combat.Battle(300, 200, seed=1)
-        battle.player.hp = 1
-        battle._hurt_player(10, 0, 0)
-        self.assertEqual(battle.outcome, 'lost')
-        self.assertEqual(battle.player.state, 'dead')
-
-    def test_player_cannot_walk_into_beast_or_pillar(self):
-        battle = self.calm(combat.Battle(300, 200, seed=1, obstacles=[(100, 120, 5)]))
-        step(battle, 4.0, move=(1, 0))
-        self.assertFalse(combat.inside_body(battle.player.x, battle.player.y, battle.beast))
-        p = battle.player
-        p.x, p.y = 80, 120
-        step(battle, 1.0, move=(1, 0))
-        self.assertGreaterEqual(math.hypot(p.x - 100, p.y - 120), 5 + combat.PLAYER_RADIUS - 0.01)
+    def test_pillars_block(self):
+        arena = self.make()
+        pillar = arena.pillars[0]
+        arena.pos = {'x': pillar['x'] - pillar['radius'] - 1.0, 'z': pillar['z']}
+        drive(arena, 2.0, move=(1, 0))
+        self.assertGreaterEqual(math.hypot(arena.pos['x'] - pillar['x'], arena.pos['z'] - pillar['z']), pillar['radius'] + 0.4 - 1e-6)
 
 
 class GameTest(unittest.TestCase):

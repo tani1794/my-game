@@ -3,6 +3,7 @@
 # 使い方: python3 terminal/tools/snapshot.py 出力フォルダ [--cols 120] [--rows 36] [--256]
 # Pillow が必要（確認用の道具。ゲーム本体は標準ライブラリだけで動く）
 import argparse
+import math
 import os
 import sys
 
@@ -10,7 +11,6 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'
 
 from PIL import Image, ImageDraw, ImageFont  # noqa: E402
 
-from crown.combat import BODY_RX  # noqa: E402
 from crown.game import Game  # noqa: E402
 from crown.palette import rgb256, split, xterm  # noqa: E402
 from crown.render import char_width  # noqa: E402
@@ -110,28 +110,29 @@ def main():
     game.update(1 / 30, ['down', 'down', 'enter'], (0, 0))
     run_script(game, 0.6, [], [('s6-title-continue', 0.5)], args.out, truecolor)
 
-    # 戦い：近づく → 3連撃 → 回避 → 結晶獣の攻撃を待つ（タイトルの「結晶獣と戦う」）
+    # 戦い：近づく → 3連撃 → 回避 → 結晶獣の攻撃を待つ（タイトルの「結晶獣と戦う」。決まりは Web 版と同じ）
     game.update(1 / 30, ['down', 'down', 'enter'], (0, 0))
-    script = [(0.2, 1.6, 'right'), (0.6, 1.4, 'up'), (1.7, 1.8, 'attack'), (1.95, 2.0, 'attack'), (2.3, 2.35, 'attack'),
-              (3.2, 3.25, 'dodge'), (3.0, 3.6, 'down'), (4.6, 6.5, 'left')]
-    shots = [('02-walk', 1.0), ('03-attack', 1.83), ('04-attack3', 2.62), ('05-dodge', 3.3), ('06-beast', 5.0), ('07-later', 8.0)]
+    script = [(0.2, 2.1, 'up'), (2.2, 2.25, 'attack'), (2.55, 2.6, 'attack'), (2.95, 3.0, 'attack'),
+              (3.7, 3.75, 'dodge'), (3.6, 4.3, 'right'), (5.0, 6.0, 'down')]
+    shots = [('02-walk', 1.0), ('03-attack', 2.35), ('04-attack3', 3.25), ('05-dodge', 3.8), ('06-beast', 5.2), ('07-later', 8.0)]
     run_script(game, 8.5, script, shots, args.out, truecolor)
 
     # 勝ち・負けの画面（体力を直接いじって確かめる）
-    b = game.battle
-    b.beast.hp = 1
-    b.player.x, b.player.y = b.beast.x - BODY_RX - 12, b.beast.y
-    b.player.facing = 0.0
-    b.player.state = 'idle'
-    b.beast.state = 'stagger'
-    b.beast.timer = 5
-    run_script(game, 4.5, [(0.0, 0.1, 'attack')], [('08-beast-dies', 1.2), ('09-victory', 4.2)], args.out, truecolor)
+    a = game.arena
+    brain = a.battle.brain
+    brain.hp = 5
+    brain.phase, brain.timer, brain.attack = 'stagger', 0.0, None  # 動かないように、よろめかせておく
+    f = brain.facing
+    head = {'x': brain.position['x'] + math.sin(f) * 2.75, 'z': brain.position['z'] + math.cos(f) * 2.75}
+    a.pos = {'x': head['x'] + math.sin(f) * 3.4, 'z': head['z'] + math.cos(f) * 3.4}  # 頭の円の縁から 0.8m
+    a.facing = a.battle.facing = f + math.pi
+    run_script(game, 4.5, [(0.0, 0.1, 'attack')], [('08-beast-dies', 1.0), ('09-victory', 4.2)], args.out, truecolor)
 
     game.new_battle()
-    game.battle.player.hp = 1
-    game.battle.beast.x = game.battle.player.x + 60
-    game.battle.beast.y = game.battle.player.y
-    run_script(game, 9.0, [], [('10-fallen', 5.0), ('11-you-died', 8.5)], args.out, truecolor)
+    a = game.arena
+    a.battle.actions._hp = 1
+    a.pos = {'x': 0.0, 'z': -2.0}
+    run_script(game, 12.0, [(0.0, 0.05, 'left')], [('10-fallen', 2.5), ('11-you-died', 11.5)], args.out, truecolor)
     print('saved to', args.out)
 
 

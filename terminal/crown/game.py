@@ -9,13 +9,15 @@ import time
 from . import beast as beast_art
 from . import hero as hero_art
 from . import knight as knight_art
-from .combat import (Battle, ATTACKS, BEAST_HP, BODY_RX, CHARGE_WIDTH, DODGE_TIME, MAX_HP, MAX_STAMINA, RAIN_RADIUS,
-                     SLAM_RADIUS, beast_pose)
+from .arena import M, Arena
 from .field import DEPTH, Field
 from .font import draw_center, measure
 from .keyboard import Keyboard
 from .palette import C, dither, hexint, mix
 from .render import Canvas, Screen, text_width
+from .story.beast_brain import BEAST_MAX_HP
+from .story.player_actions import ATTACKS, MAX_STAMINA
+from .story.shapes import shape_contains
 from .story.flow import next_state
 from .story.progress import Progress
 from .story_scene import StoryScene
@@ -30,8 +32,16 @@ HELP = ' WASD/矢印 移動   J 攻撃（3連）   K/Space 回避   P/Q 一時�
 # ゲームの状態 → 流れの表（flow.py）の状態
 FLOW = {'title': 'title', 'story': 'story', 'story_pause': 'storyPaused', 'play': 'playing', 'pause': 'paused',
         'won': 'result', 'lost': 'result'}
+# 予告が始まったときの知らせ（種類ごとに最初の1回）
+HINTS = {'slam': '前脚を振り上げた — 前に叩きつけが来る', 'charge': '頭を下げた — 突進が来る（帯の上から逃げる）',
+         'rain': '結晶が光る — 印の場所に結晶が降る', 'spin': '体をひねった — まわりを尻尾がなぎ払う'}
 STORY_PAUSE = [('resume', '続ける'), ('retry', 'チェックポイントからやり直す'), ('title', 'タイトルへ')]
 BATTLE_PAUSE = [('resume', '続ける'), ('retry', 'やり直す'), ('title', 'タイトルへ')]
+
+
+def screen_facing(facing):
+    """Web 版の向き（atan2(x, z)）→ 画面の角度（0 が右、π/2 が手前）"""
+    return math.atan2(math.cos(facing), math.sin(facing))
 
 
 class Game:
@@ -77,14 +87,13 @@ class Game:
         self.canvas = Canvas(self.w, self.h)
         if self.story is not None:
             self.story.field = self.field
-        if hasattr(self, 'battle'):
-            self.battle.width, self.battle.height = self.field.width, self.field.height
-            self.battle.obstacles = list(self.field.obstacles)
+        if hasattr(self, 'arena'):
+            self.arena.field = self.field
 
     def new_battle(self):
         self.seed += 1
-        f = self.field
-        self.battle = Battle(f.width, f.height, seed=self.seed, obstacles=f.obstacles)
+        # 戦いの決まりは Web 版と同じ（story/battle.py）。結晶獣は最初に動くか攻撃するまで待つ
+        self.arena = Arena(self.field, seed=self.seed)
         self.particles = []
         self.numbers = []
         self.ghosts = []
@@ -93,8 +102,8 @@ class Game:
         self.messages = []
         self.cam = (0.0, 0.0)
         self.end_timer = 0.0
-        self.play_time = 0.0
         self.hints = set()
+        self.last_phase = None
         self.state = 'play'
         self._follow(0, snap=True)
         self._say('結晶獣を討て。オレンジの予告が出たら、回避で逃げる', 5.0)
@@ -175,27 +184,28 @@ class Game:
             self.new_battle()
 
     def _play(self, dt, keys, move):
-        b = self.battle
-        events = b.update(dt, move=move, attack='attack' in keys, dodge='dodge' in keys)
-        if b.outcome is None:
-            self.play_time += dt
-        for event in events:
+        a = self.arena
+        r = a.update(dt, keys, move)
+        for event in r['events']:
             self._on_event(event)
-        p = b.player
+        self._on_beast(r['beast'])
+        sx, sy = a.to_field(a.pos['x'], a.pos['z'])
+        state, k, combo = a.player_anim()
+        facing = screen_facing(a.facing)
         # 回避の残像
-        if p.state == 'dodge' and int(p.timer * 30) % 3 == 0:
-            self.ghosts.append([p.x, p.y, p.facing, 0.2])
+        if state == 'dodge' and int(a.battle.actions.timer * 30) % 3 == 0:
+            self.ghosts.append([sx, sy, facing, 0.2])
         # 斬撃の軌跡（剣先の通り道。地面の座標で覚える）
-        if p.state == 'attack' and 0.25 < p.attack_progress() < 0.75:
-            angle, tip_h = hero_art.sword_angle('attack', p.facing, p.attack_progress(), p.combo, self.t)
-            _, (tx, ty) = hero_art.sword_tip(p.x, p.y * DEPTH, p.facing, angle, tip_h)
+        if state == 'attack' and 0.25 < k < 0.75:
+            angle, tip_h = hero_art.sword_angle('attack', facing, k, combo, self.t)
+            _, (tx, ty) = hero_art.sword_tip(sx, sy * DEPTH, facing, angle, tip_h)
             self.trail.append([tx, ty, 0.18])
         self._effects(dt)
         self._follow(dt)
-        if b.outcome:
+        if r['outcome'] != 'fighting':
             self.end_timer += dt
             if self.end_timer > 2.8:
-                self.state = b.outcome
+                self.state = r['outcome']
 
     def _effects(self, dt):
         for part in self.particles:
@@ -229,50 +239,61 @@ class Game:
                                    rng.choice(colors), gravity])
 
     def _on_event(self, event):
-        kind = event[0]
-        b = self.battle
-        if kind == 'beast_hurt':
-            _, damage, x, y = event
-            self.numbers.append([x, y * DEPTH - 26, str(int(damage)), 0.8, C['crystal_hi']])
+        kind = event['type']
+        a = self.arena
+        if kind == 'beastHit':
+            x, y = a.to_field(event['x'], event['z'])
+            self.numbers.append([x, y * DEPTH - 26, str(event['damage']), 0.8, C['crystal_hi']])
             self._burst(x, y * DEPTH - 10, 10, [C['crystal_hi'], C['spark'], C['crystal']], speed=55)
             self.shake = max(self.shake, 0.06)
-        elif kind == 'player_hurt':
-            _, damage, x, y = event
-            self.numbers.append([x, y * DEPTH - 22, '-%d' % damage, 0.9, C['hp']])
+        elif kind == 'playerHit':
+            x, y = a.to_field(a.pos['x'], a.pos['z'])
+            self.numbers.append([x, y * DEPTH - 22, '-%d' % event['damage'], 0.9, C['hp']])
             self._burst(x, y * DEPTH - 8, 12, [C['blood'], C['spark'], C['hit']], speed=45)
             self.shake = max(self.shake, 0.22)
-        elif kind == 'slam':
-            _, x, y = event
-            self.shake = 0.4
-            self._burst(x, y * DEPTH, 28, [C['rock'], C['rock_mid'], C['rock_hi'], C['crystal']], speed=70, gravity=160)
-        elif kind == 'stomp':
-            _, x, y = event
-            self.shake = max(self.shake, 0.2)
-            self._burst(x, y * DEPTH, 14, [C['rock'], C['rock_mid']], speed=50, gravity=160)
-        elif kind == 'impact':
-            _, x, y = event
-            self._burst(x, y * DEPTH, 12, [C['crystal'], C['crystal_hi'], C['crystal_dark']], speed=50, gravity=140)
-            self.shake = max(self.shake, 0.1)
+        elif kind == 'shake':
+            self.shake = max(self.shake, 0.25 * event['strength'])
         elif kind == 'stagger':
-            self._say('結晶獣がよろめいた！ 今が斬りこむ好機（威力1.5倍）', 2.5, C['spark'])
-        elif kind == 'beast_dead':
-            self._burst(b.beast.x, b.beast.y * DEPTH - 16, 70, [C['crystal'], C['crystal_hi'], C['crystal_dark'], C['spark']],
+            self._say('結晶獣がよろめいた！ 今が斬りこむ好機', 2.5, C['spark'])
+        elif kind == 'enraged':
+            self._say('結晶獣が怒った — 予告が短くなり、突進は2回続く', 3.0, C['warn'])
+        elif kind == 'won':
+            b = a.result['beast']['position']
+            x, y = a.to_field(b['x'], b['z'])
+            self._burst(x, y * DEPTH - 16, 70, [C['crystal'], C['crystal_hi'], C['crystal_dark'], C['spark']],
                         speed=90, gravity=60, life=1.4)
             self._say('結晶獣は砕け散った', 3.0, C['gold'])
-        elif kind == 'player_dead':
+        elif kind == 'lost':
             self._say('騎士は膝をついた……', 3.0, C['hp'])
-        elif kind == 'warn':
-            text = {'slam_wind': '前脚を振り上げた — 叩きつけが来る', 'charge_wind': '頭を下げた — 突進が来る',
-                    'rain_wind': '結晶が光る — 印の場所に結晶が降る'}.get(event[1])
+
+    def _on_beast(self, beast):
+        """予告の始まりの知らせ（種類ごとに最初の1回）と、当たった場所の破片"""
+        a = self.arena
+        attack = beast['attack']
+        if beast['phase'] == 'telegraph' and self.last_phase != 'telegraph' and attack:
+            text = HINTS.get(attack['kind'])
             if text and text not in self.hints:
                 self.hints.add(text)
                 self._say(text, 2.2, C['warn'])
+        self.last_phase = beast['phase']
+        kind = beast['strikeKind']
+        for shape in beast['strikes']:
+            x, y = a.to_field(shape['x'], shape['z'])
+            if kind == 'slam':
+                self._burst(x, y * DEPTH, 28, [C['rock'], C['rock_mid'], C['rock_hi'], C['crystal']], speed=70, gravity=160)
+            elif kind == 'rain':
+                self._burst(x, y * DEPTH, 12, [C['crystal'], C['crystal_hi'], C['crystal_dark']], speed=50, gravity=140)
+            else:
+                self._burst(x, y * DEPTH, 14, [C['rock'], C['rock_mid']], speed=50, gravity=160)
 
     # ── カメラ：主人公を中心に、結晶獣の方へ少し寄せる ──
     def _follow(self, dt, snap=False):
-        p, beast = self.battle.player, self.battle.beast
-        tx = p.x * 0.72 + beast.x * 0.28 - self.w / 2
-        ty = (p.y * 0.72 + beast.y * 0.28) * DEPTH - self.h / 2 - 4
+        a = self.arena
+        px, py = a.to_field(a.pos['x'], a.pos['z'])
+        b = a.result['beast']['position']
+        bx, by = a.to_field(b['x'], b['z'])
+        tx = px * 0.72 + bx * 0.28 - self.w / 2
+        ty = (py * 0.72 + by * 0.28) * DEPTH - self.h / 2 - 4
         k = 1.0 if snap else 1 - math.exp(-dt * 4)
         cx, cy = self.cam
         cx += (tx - cx) * k
@@ -304,13 +325,13 @@ class Game:
         elif self.state == 'won':
             self._shade(cv, 0.45)
             draw_center(cv, 'VICTORY', self.h // 2 - 14, GOLD_TEXT, scale=scale, shadow=C['visor'])
-            m, s = divmod(int(self.play_time), 60)
-            cv.put_center(self.rows // 2 + 2, '♛ 結晶獣を討伐した   時間 %d:%02d   残りの体力 %d' % (m, s, self.battle.player.hp), C['gold'], C['ui_bg'])
+            m, s = divmod(int(self.arena.result['time']), 60)
+            cv.put_center(self.rows // 2 + 2, '♛ 結晶獣を討伐した   時間 %d:%02d   残りの体力 %d' % (m, s, self.arena.result['player']['hp']), C['gold'], C['ui_bg'])
             cv.put_center(self.rows // 2 + 4, ' R：もう一度    Enter：タイトルへ    Q：終了 ', C['ui_text'], C['ui_bg'])
         elif self.state == 'lost':
             self._shade(cv, 0.55)
             draw_center(cv, 'YOU DIED', self.h // 2 - 14, RED_TEXT, scale=scale, shadow=C['visor'])
-            cv.put_center(self.rows // 2 + 2, '結晶獣の残りの体力 %d / %d' % (self.battle.beast.hp, BEAST_HP), C['ui_dim'], C['ui_bg'])
+            cv.put_center(self.rows // 2 + 2, '結晶獣の残りの体力 %d / %d' % (self.arena.result['beast']['hp'], BEAST_MAX_HP), C['ui_dim'], C['ui_bg'])
             cv.put_center(self.rows // 2 + 4, ' R：もう一度    Enter：タイトルへ    Q：終了 ', C['ui_text'], C['ui_bg'])
         return cv
 
@@ -325,63 +346,66 @@ class Game:
                     cv.px[row + x] = dark
 
     def _draw_battle(self, cv):
-        b = self.battle
-        p, beast = b.player, b.beast
+        a = self.arena
+        r = a.result
         jitter = math.sin(self.t * 80) * 2 * min(1.0, self.shake * 5) if self.shake > 0 else 0
         cam_x, cam_y = self.cam[0] + jitter, self.cam[1]
         self.field.draw_ground(cv, cam_x, cam_y)
-
-        def screen(x, y, h=0.0):
-            return x - cam_x, y * DEPTH - cam_y - h
-
-        self._draw_warnings(cv, screen)
+        self._draw_warnings(cv, cam_x, cam_y)
 
         # 立っている物を、足もとの奥行きの順に
         items = list(self.field.props_in_view(cam_x, cam_y))
-        bx, by = screen(beast.x, beast.y)
-        pose = beast_pose(beast, self.t)
-        pose['legs'] = 0.55
+        beast = r['beast']
+        bfx, bfy = a.to_field(beast['position']['x'], beast['position']['z'])
+        bx, by = bfx - cam_x, bfy * DEPTH - cam_y
+        pose = a.beast_pose(self.t)
 
         def draw_beast(cv=cv):
-            if beast.state != 'dead' or pose.get('crumble', 0) < 0.9:
-                hero_art.shadow(cv, bx, by, rx=BODY_RX, ry=5)
-            beast_art.draw(cv, bx, by, beast.side, pose, self.t)
-        items.append((beast.y, draw_beast))
+            if beast['phase'] != 'dead' or pose.get('crumble', 0) < 0.9:
+                hero_art.shadow(cv, bx, by, rx=30, ry=5)
+            beast_art.draw(cv, bx, by, a.side, pose, self.t)
+        items.append((bfy, draw_beast))
+
+        pfx, pfy = a.to_field(a.pos['x'], a.pos['z'])
+        facing = screen_facing(a.facing)
 
         def draw_knight(cv=cv):
-            sx, sy = screen(p.x, p.y)
+            sx, sy = pfx - cam_x, pfy * DEPTH - cam_y
             for gx, gy, gf, life in self.ghosts:
                 if life < 0.08:
                     continue
                 cv.tint = mix(C['ghost'], C['visor'], 1 - life / 0.2)
-                gsx, gsy = screen(gx, gy)
-                hero_art.draw(cv, gsx, gsy, gf, 'dodge', self.t, k=0.5)
+                hero_art.draw(cv, gx - cam_x, gy * DEPTH - cam_y, gf, 'dodge', self.t, k=0.5)
             cv.tint = None
-            if p.state == 'dead':
-                if p.timer > 0.8:
-                    knight_art.draw_fallen(cv, int(sx), int(sy), 1 if math.cos(p.facing) >= 0 else -1, self.t)
+            mode = r['player']['mode']
+            if mode == 'dead':
+                if a.dead_time > 0.8:
+                    knight_art.draw_fallen(cv, int(sx), int(sy), 1 if math.cos(facing) >= 0 else -1, self.t)
                 else:
-                    hero_art.draw(cv, sx, sy + 1, p.facing, 'dodge', self.t, k=0.5)
+                    hero_art.draw(cv, sx, sy + 1, facing, 'dodge', self.t, k=0.5)
                 return
-            if p.state == 'hurt' and p.timer < 0.1:
+            if mode == 'hit' and a.battle.actions.timer < 0.1:
                 cv.tint = C['hit']
-            state = p.state if p.state in ('idle', 'walk', 'attack', 'dodge') else 'idle'
-            k = p.attack_progress() if p.state == 'attack' else min(1.0, p.timer / DODGE_TIME)
-            hero_art.draw(cv, sx, sy, p.facing, state, self.t, k=k, combo=p.combo, speed=p.speed, move=p.move)
+            state, k, combo = a.player_anim()
+            m = r['player']['move']
+            hero_art.draw(cv, sx, sy, facing, state, self.t, k=k, combo=combo, speed=m['speed'] * M,
+                          move=(m['x'], m['z']))
             cv.tint = None
-        items.append((p.y, draw_knight))
+        items.append((pfy, draw_knight))
 
         items.sort(key=lambda item: item[0])
         for _, draw in items:
             draw(cv)
 
-        # 落ちてくる結晶（いちばん手前）
-        for mx, my, left in beast.markers:
-            if left < 0.35:
-                x, y = screen(mx, my)
-                fall = y - (left / 0.35) * 70
-                cv.line(x, fall - 7, x, fall, C['crystal'], thick=2)
-                cv.set(x, fall, C['crystal_hi'])
+        # 結晶の雨：落ちる直前の結晶（いちばん手前）
+        attack = beast['attack']
+        if attack and attack['kind'] == 'rain' and beast['phase'] == 'telegraph' and attack['progress'] > 0.7:
+            fall = (1 - attack['progress']) / 0.3
+            for shape in attack['shapes']:
+                fx, fy = a.to_field(shape['x'], shape['z'])
+                x, y = fx - cam_x, fy * DEPTH - cam_y - fall * 70
+                cv.line(x, y - 7, x, y, C['crystal'], thick=2)
+                cv.set(x, y, C['crystal_hi'])
 
         # 斬撃の軌跡：新しい区間ほど明るく、古い区間は青く消えていく
         for i in range(1, len(self.trail)):
@@ -399,44 +423,34 @@ class Game:
         for x, y, text, life, color in self.numbers:
             cv.put(int(x - cam_x) - len(text) // 2, int(y - cam_y) // 2, text, color)
 
-    def _draw_warnings(self, cv, screen):
-        """地面に描く予告：叩きつけの円・突進の通り道・結晶の落ちる印"""
-        beast = self.battle.beast
+    def _draw_warnings(self, cv, cam_x, cam_y):
+        """地面に描く予告：Web 版と同じ形（円・扇・帯）をそのまま塗る。縁は点滅、中は予告が進むほど濃く"""
+        attack = self.arena.result['beast']['attack']
+        if not attack:
+            return
+        a = self.arena
         blink = math.sin(self.t * 14) > 0
         warn, warn_dark = C['warn'], C['warn_dark']
-        if beast.state == 'slam_wind':
-            cx, cy = beast.slam_center()
-            rx = SLAM_RADIUS
-            ry = SLAM_RADIUS / 1.3 * DEPTH
-            sx, sy = screen(cx, cy)
-            for y in range(int(-ry), int(ry) + 1):
-                half = rx * math.sqrt(max(0.0, 1 - (y / ry) ** 2))
-                for x in range(int(-half), int(half) + 1):
-                    edge = abs(x) >= half - 1.2 or abs(y) >= ry - 0.8
-                    if edge:
-                        cv.set(sx + x, sy + y, warn if blink else warn_dark)
-                    elif dither(int(sx + x), int(sy + y), 0.35 if blink else 0.2):
-                        cv.set(sx + x, sy + y, warn_dark)
-        elif beast.state == 'charge_wind':
-            ux, uy = beast.charge_dir
-            px, py = -uy, ux
-            for step in range(0, 170, 2):
-                if (step // 2 + int(self.t * 20)) % 4 >= 2:
-                    continue
-                for side in (-CHARGE_WIDTH / 2, CHARGE_WIDTH / 2):
-                    gx = beast.x + ux * (BODY_RX + step) + px * side
-                    gy = beast.y + uy * (BODY_RX + step) + py * side
-                    x, y = screen(gx, gy)
-                    cv.set(x, y, warn if blink else warn_dark)
-        for mx, my, left in beast.markers:
-            x, y = screen(mx, my)
-            ring = warn if blink or left < 0.4 else warn_dark
-            for a in range(0, 360, 15):
-                r = math.radians(a)
-                cv.set(x + math.cos(r) * RAIN_RADIUS, y + math.sin(r) * RAIN_RADIUS * DEPTH, ring)
-            for k in (-2, -1, 0, 1, 2):
-                cv.set(x + k, y + k * 0.6, ring)
-                cv.set(x + k, y - k * 0.6, ring)
+        for shape in attack['shapes']:
+            reach = shape.get('radius', 0) + shape.get('length', 0) + shape.get('width', 0)
+            fx, fy = a.to_field(shape['x'], shape['z'])
+            x0, x1 = int(fx - reach * M - cam_x) - 1, int(fx + reach * M - cam_x) + 2
+            y0, y1 = int((fy - reach * M) * DEPTH - cam_y) - 1, int((fy + reach * M) * DEPTH - cam_y) + 2
+
+            def inside(sx, sy):
+                mx, mz = a.to_meters(sx + cam_x, (sy + cam_y) / DEPTH)
+                return shape_contains(shape, {'x': mx, 'z': mz})
+            for sy in range(max(0, y0), min(cv.h, y1)):
+                for sx in range(max(0, x0), min(cv.w, x1)):
+                    if not inside(sx, sy):
+                        continue
+                    edge = not (inside(sx - 1, sy) and inside(sx + 1, sy) and inside(sx, sy - 1) and inside(sx, sy + 1))
+                    if attack['impact']:
+                        cv.set(sx, sy, warn if edge or dither(sx, sy, 0.5) else warn_dark)
+                    elif edge:
+                        cv.set(sx, sy, warn if blink else warn_dark)
+                    elif dither(sx, sy, 0.12 + 0.3 * attack['progress']):
+                        cv.set(sx, sy, warn_dark)
 
     def _bar(self, cv, col, row, value, total, cells, fg, bg):
         filled = round(cells * max(0, value) / total)
@@ -445,19 +459,22 @@ class Game:
         return col + cells
 
     def _draw_hud(self, cv):
-        p, beast = self.battle.player, self.battle.beast
+        r = self.arena.result
+        p, beast = r['player'], r['beast']
+        actions = self.arena.battle.actions
         cv.fill_row(0, 0, cv.w, C['ui_bg'])
         c = cv.put(1, 0, '♛ 王冠の騎士 ', C['gold'], C['ui_bg'])
         c = cv.put(c, 0, 'HP ', C['ui_dim'], C['ui_bg'])
-        c = self._bar(cv, c, 0, p.hp, MAX_HP, 14, C['hp'], C['hp_dark'])
-        c = cv.put(c, 0, ' %3d  ' % p.hp, C['ui_text'], C['ui_bg'])
+        c = self._bar(cv, c, 0, p['hp'], actions.max_hp, 14, C['hp'], C['hp_dark'])
+        c = cv.put(c, 0, ' %3d  ' % p['hp'], C['ui_text'], C['ui_bg'])
         c = cv.put(c, 0, 'ST ', C['ui_dim'], C['ui_bg'])
-        self._bar(cv, c, 0, p.stamina, MAX_STAMINA, 10, C['st'], C['st_dark'])
-        label = '✦ 結晶獣' + ('【激昂】' if beast.enraged and beast.state != 'dead' else '') + ' '
+        self._bar(cv, c, 0, p['stamina'], MAX_STAMINA, 10, C['st'], C['st_dark'])
+        angry = beast['enraged'] and beast['phase'] != 'dead'
+        label = '✦ 結晶獣' + ('【激昂】' if angry else '') + ' '
         cells = max(10, min(30, cv.w // 4))
         start = cv.w - cells - text_width(label) - 1
-        cv.put(start, 0, label, C['boss'] if not beast.enraged else C['warn'], C['ui_bg'])
-        self._bar(cv, start + text_width(label), 0, beast.hp, BEAST_HP, cells, C['boss'], C['boss_dark'])
+        cv.put(start, 0, label, C['warn'] if angry else C['boss'], C['ui_bg'])
+        self._bar(cv, start + text_width(label), 0, beast['hp'], BEAST_MAX_HP, cells, C['boss'], C['boss_dark'])
         # 下の行：操作
         cv.fill_row(cv.rows - 1, 0, cv.w, C['ui_bg'])
         cv.put(max(0, (cv.w - text_width(HELP)) // 2), cv.rows - 1, HELP, C['ui_dim'], C['ui_bg'])
@@ -466,8 +483,8 @@ class Game:
             if left > 0.25 or int(self.t * 10) % 2:
                 cv.put_center(2 + i, ' %s ' % text, color, C['ui_bg'])
         # 連撃の段
-        if p.state == 'attack':
-            cv.put(1, 1, '⚔' + '▮' * (p.combo + 1) + '▯' * (len(ATTACKS) - p.combo - 1), C['steel'], C['ui_bg'])
+        if p['mode'] == 'attack':
+            cv.put(1, 1, '⚔' + '▮' * (actions.stage + 1) + '▯' * (len(ATTACKS) - actions.stage - 1), C['steel'], C['ui_bg'])
 
     def _title_text(self, cv, text, center, y, scale):
         from .font import draw_text
