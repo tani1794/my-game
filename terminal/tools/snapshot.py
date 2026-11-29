@@ -14,6 +14,7 @@ from crown.combat import BODY_RX  # noqa: E402
 from crown.game import Game  # noqa: E402
 from crown.palette import rgb256, split, xterm  # noqa: E402
 from crown.render import char_width  # noqa: E402
+from crown.story.progress import MemoryStorage  # noqa: E402
 
 CELL_W, CELL_H = 8, 16
 MONO = '/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf'
@@ -87,12 +88,30 @@ def main():
     os.makedirs(args.out, exist_ok=True)
     truecolor = not args.palette256
 
-    game = Game(args.cols, args.rows, seed=3)
+    # 保存は使い捨て（あなたの ~/.silent_crown には書かない）
+    game = Game(args.cols, args.rows, seed=3, storage=MemoryStorage())
     game.truecolor = truecolor
     run_script(game, 1.0, [], [('01-title', 0.9)], args.out, truecolor)
 
-    # 戦い：近づく → 3連撃 → 回避 → 結晶獣の攻撃を待つ
+    # 物語：目覚めの会話（タップ待ち）→ 送る → 歩く → 一時停止のメニュー → チェックポイントからやり直す
     game.update(1 / 30, ['enter'], (0, 0))
+    run_script(game, 2.0, [], [('s1-wake-dialogue', 1.8)], args.out, truecolor)
+    for _ in range(3):
+        game.update(1 / 30, ['enter'], (0, 0))
+        run_script(game, 2.5, [], [], args.out, truecolor)
+    game.update(1 / 30, ['enter'], (0, 0))
+    run_script(game, 10.0, [(0.5, 3.0, 'right'), (1.0, 2.0, 'down')], [('s2-auto-line', 1.5), ('s3-objective', 9.5)], args.out, truecolor)
+    game.update(1 / 30, ['pause'], (0, 0))
+    game.update(1 / 30, ['down'], (0, 0))
+    run_script(game, 0.3, [], [('s4-story-pause', 0.2)], args.out, truecolor)
+    game.update(1 / 30, ['enter'], (0, 0))
+    run_script(game, 0.5, [], [('s5-after-retry', 0.4)], args.out, truecolor)
+    game.update(1 / 30, ['pause'], (0, 0))
+    game.update(1 / 30, ['down', 'down', 'enter'], (0, 0))
+    run_script(game, 0.6, [], [('s6-title-continue', 0.5)], args.out, truecolor)
+
+    # 戦い：近づく → 3連撃 → 回避 → 結晶獣の攻撃を待つ（タイトルの「結晶獣と戦う」）
+    game.update(1 / 30, ['down', 'down', 'enter'], (0, 0))
     script = [(0.2, 1.6, 'right'), (0.6, 1.4, 'up'), (1.7, 1.8, 'attack'), (1.95, 2.0, 'attack'), (2.3, 2.35, 'attack'),
               (3.2, 3.25, 'dodge'), (3.0, 3.6, 'down'), (4.6, 6.5, 'left')]
     shots = [('02-walk', 1.0), ('03-attack', 1.83), ('04-attack3', 2.62), ('05-dodge', 3.3), ('06-beast', 5.0), ('07-later', 8.0)]

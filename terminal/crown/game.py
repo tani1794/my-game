@@ -1,4 +1,4 @@
-# ゲーム本体：タイトル → 戦い → 勝ち／負け。
+# ゲーム本体：タイトル → 物語 ⇄ 一時停止、タイトル → 戦い ⇄ 一時停止 → 勝ち／負け（流れは story/flow.py の表）。
 # タイトルは横から見た夕暮れの景色（world.py・knight.py）、戦いは斜め上から見下ろす森の広場（field.py・hero.py）。
 # 戦いの描く順：地面 → 予告 → 立っている物（木・柱・結晶獣・騎士を奥から順に） → 効果 → 霧 → 文字。
 import math
@@ -16,6 +16,10 @@ from .font import draw_center, measure
 from .keyboard import Keyboard
 from .palette import C, dither, hexint, mix
 from .render import Canvas, Screen, text_width
+from .story.flow import next_state
+from .story.progress import Progress
+from .story_scene import StoryScene
+from .ui import Menu, draw_menu
 from .world import World
 
 FPS = 30
@@ -23,17 +27,44 @@ MIN_COLS, MIN_ROWS = 80, 24
 GOLD_TEXT = [hexint(c) for c in ('#fff0b0', '#f0d070', '#d8b048', '#c09030', '#a07020', '#8a5c18', '#6a4410')]
 RED_TEXT = [hexint(c) for c in ('#ff9080', '#f06050', '#d83a30', '#c02820', '#a01818', '#801010', '#600808')]
 HELP = ' WASD/矢印 移動   J 攻撃（3連）   K/Space 回避   P/Q 一時停止 '
+# ゲームの状態 → 流れの表（flow.py）の状態
+FLOW = {'title': 'title', 'story': 'story', 'story_pause': 'storyPaused', 'play': 'playing', 'pause': 'paused',
+        'won': 'result', 'lost': 'result'}
+STORY_PAUSE = [('resume', '続ける'), ('retry', 'チェックポイントからやり直す'), ('title', 'タイトルへ')]
+BATTLE_PAUSE = [('resume', '続ける'), ('retry', 'やり直す'), ('title', 'タイトルへ')]
 
 
 class Game:
-    def __init__(self, cols, rows, seed=None):
+    def __init__(self, cols, rows, seed=None, storage='default'):
+        """storage：保存先（既定は ~/.silent_crown/save.json。テストでは MemoryStorage）"""
         self.seed = seed if seed is not None else random.randrange(1 << 30)
         self.state = 'title'
         self.t = 0.0
         self.truecolor = True
+        self.progress = Progress(storage)
+        self.story = None
         self.resize(cols, rows)
         self.new_battle()
+        self.to_title()
+
+    def to_title(self):
         self.state = 'title'
+        items = [('story', 'はじめから'), ('start', '結晶獣と戦う')]
+        if self.progress.has_save():
+            items.insert(0, ('continue', '続きから'))
+        self.title_menu = Menu(items)
+        self.confirm = None
+
+    def _go(self, action):
+        """流れの表で許される切り替えだけ行う"""
+        target = next_state(FLOW[self.state], action)
+        return target is not None
+
+    def new_story(self, fresh):
+        if fresh:
+            self.progress.new_game()
+        self.story = StoryScene(self.field, self.progress)
+        self.state = 'story'
 
     # ── 画面の大きさ ──
     def resize(self, cols, rows):
@@ -44,6 +75,8 @@ class Game:
         self.world = World(self.w, self.h, max(self.w * 2, 320), seed=self.seed)  # タイトルの景色
         self.field = Field(self.w, self.h, seed=self.seed)  # 戦いの場
         self.canvas = Canvas(self.w, self.h)
+        if self.story is not None:
+            self.story.field = self.field
         if hasattr(self, 'battle'):
             self.battle.width, self.battle.height = self.field.width, self.field.height
             self.battle.obstacles = list(self.field.obstacles)
@@ -79,25 +112,67 @@ class Game:
             return 'quit' not in keys
 
         if self.state == 'title':
-            if 'enter' in keys or 'attack' in keys or 'dodge' in keys:
-                self.new_battle()
+            self._title(keys)
+        elif self.state == 'story':
+            if ('pause' in keys or 'quit' in keys) and self._go('pause'):
+                self.state = 'story_pause'
+                self.pause_menu = Menu(STORY_PAUSE)
+                return True
+            self.story.update(dt, keys, move)
+        elif self.state == 'story_pause':
+            action = 'resume' if 'pause' in keys else ('title' if 'quit' in keys else self.pause_menu.handle(keys))
+            if action and self._go(action):
+                if action == 'resume':
+                    self.state = 'story'
+                elif action == 'retry':
+                    self.story.retry()
+                    self.state = 'story'
+                else:
+                    self.to_title()
         elif self.state == 'play':
-            if 'pause' in keys or 'quit' in keys:
+            if ('pause' in keys or 'quit' in keys) and self._go('pause'):
                 self.state = 'pause'
+                self.pause_menu = Menu(BATTLE_PAUSE)
                 return True
             self._play(dt, keys, move)
         elif self.state == 'pause':
-            if 'pause' in keys or 'enter' in keys:
-                self.state = 'play'
-            elif 'quit' in keys:
-                self.state = 'title'
+            action = 'resume' if 'pause' in keys else ('title' if 'quit' in keys else self.pause_menu.handle(keys))
+            if action and self._go(action):
+                if action == 'resume':
+                    self.state = 'play'
+                elif action == 'retry':
+                    self.new_battle()
+                else:
+                    self.to_title()
         elif self.state in ('won', 'lost'):
             if 'retry' in keys:
                 self.new_battle()
             elif 'enter' in keys:
-                self.state = 'title'
+                self.to_title()
             self._effects(dt)
         return True
+
+    def _title(self, keys):
+        if self.confirm is not None:
+            # はじめから（保存がある）：上書きしてよいか確かめる
+            action = self.confirm.handle(keys)
+            if 'pause' in keys or action == 'no':
+                self.confirm = None
+            elif action == 'yes':
+                self.new_story(fresh=True)
+            return
+        action = self.title_menu.handle(keys)
+        if action is None and 'dodge' in keys:
+            action = self.title_menu.items[self.title_menu.selected][0]
+        if action == 'continue':
+            self.new_story(fresh=False)
+        elif action == 'story':
+            if self.progress.has_save():
+                self.confirm = Menu([('no', 'やめる'), ('yes', 'はじめからにする（保存を消す）')])
+            else:
+                self.new_story(fresh=True)
+        elif action == 'start':
+            self.new_battle()
 
     def _play(self, dt, keys, move):
         b = self.battle
@@ -216,12 +291,16 @@ class Game:
         if self.state == 'title':
             self._draw_title(cv)
             return cv
-        self._draw_battle(cv)
         scale = 2 if self.w >= 120 else 1
-        if self.state == 'pause':
+        if self.state in ('story', 'story_pause'):
+            self.story.render(cv)
+        else:
+            self._draw_battle(cv)
+        if self.state in ('pause', 'story_pause'):
             self._shade(cv, 0.5)
-            draw_center(cv, 'PAUSED', self.h // 2 - 12, GOLD_TEXT, scale=scale, shadow=C['visor'])
-            cv.put_center(self.rows // 2 + 3, ' P / Enter：再開    Q：タイトルへ ', C['ui_text'], C['ui_bg'])
+            top = self.h // 2 - 8 * scale - 10
+            draw_center(cv, 'PAUSED', top, GOLD_TEXT, scale=scale, shadow=C['visor'])
+            draw_menu(cv, '一時停止', self.pause_menu, (top + 8 * scale) // 2 + 2, self.t)
         elif self.state == 'won':
             self._shade(cv, 0.45)
             draw_center(cv, 'VICTORY', self.h // 2 - 14, GOLD_TEXT, scale=scale, shadow=C['visor'])
@@ -397,6 +476,21 @@ class Game:
     def _put_at(self, cv, center, row, text, fg, bg):
         cv.put(center - text_width(text) // 2, row, text, fg, bg)
 
+    def _draw_title_menu(self, cv, center, row):
+        """題字の下の選択肢（今までの「▶ Enter ではじめる」と同じ場所・同じ色）"""
+        menu = self.confirm or self.title_menu
+        if self.confirm is not None:
+            self._put_at(cv, center, row, ' 保存した進み具合を消して、はじめから？ ', C['warn'], C['ui_bg'])
+            row += 1
+        for i, label in enumerate(menu.labels()):
+            chosen = i == menu.selected
+            if chosen and int(self.t * 2) % 2 == 1:
+                text = '   %s   ' % label
+            else:
+                text = (' ▶ %s   ' if chosen else '   %s   ') % label
+            self._put_at(cv, center, row + i, text, C['ui_text'] if chosen else C['ui_dim'], C['ui_bg'])
+        self._put_at(cv, center, row + len(menu.labels()), ' ↑↓ で選び、Enter で決める ', C['ui_dim'], None)
+
     def _draw_title(self, cv):
         cam = 40 + math.sin(self.t * 0.15) * 30
         self.world.draw_back(cv, cam, self.t)
@@ -422,8 +516,7 @@ class Game:
         self._title_text(cv, 'CROWN', center, top + 9 * title_scale, crown_scale)
         row = (top + 9 * title_scale + 8 * crown_scale) // 2 + 2
         self._put_at(cv, center, row, '── 沈黙の王冠 ──', C['ui_frame'], None)
-        if int(self.t * 2) % 2 == 0:
-            self._put_at(cv, center, row + 2, ' ▶ Enter / J / Space ではじめる ', C['ui_text'], C['ui_bg'])
+        self._draw_title_menu(cv, center, row + 2)
         # 操作の枠（罫線）
         lines = ['WASD / 矢印　移動', 'J / Z　　攻撃（3連）', 'K / Space　回避（無敵）', 'P / Esc　一時停止', 'Q　　　　終了']
         width = max(text_width(s) for s in lines) + 4

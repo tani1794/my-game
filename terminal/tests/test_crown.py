@@ -12,6 +12,7 @@ from crown.game import Game  # noqa: E402
 from crown.keyboard import Held, parse  # noqa: E402
 from crown.palette import hexint, xterm  # noqa: E402
 from crown.render import Canvas, changed_spans, text_width, truecolor_supported  # noqa: E402
+from crown.story.progress import MemoryStorage  # noqa: E402
 
 
 class PaletteTest(unittest.TestCase):
@@ -237,9 +238,9 @@ class CombatTest(unittest.TestCase):
 class GameTest(unittest.TestCase):
     def test_title_to_play_and_render_many_frames(self):
         for cols, rows in ((80, 24), (120, 36), (200, 50)):
-            game = Game(cols, rows, seed=5)
+            game = Game(cols, rows, seed=5, storage=MemoryStorage())
             game.render()
-            game.update(1 / 30, ['enter'], (0, 0))
+            game.update(1 / 30, ['down', 'enter'], (0, 0))  # タイトルの「結晶獣と戦う」
             self.assertEqual(game.state, 'play')
             for i in range(150):
                 keys = ['attack'] if i % 10 == 0 else (['dodge'] if i % 37 == 0 else [])
@@ -249,14 +250,14 @@ class GameTest(unittest.TestCase):
             self.assertEqual(len(rows_out), rows)
 
     def test_too_small_terminal_shows_message(self):
-        game = Game(60, 20, seed=1)
+        game = Game(60, 20, seed=1, storage=MemoryStorage())
         cv = game.render()
         text = ''.join(cell[0] for cell in cv.text.values() if cell)
         self.assertIn('広げてください', text)
 
     def test_pause_and_quit_to_title(self):
-        game = Game(100, 30, seed=1)
-        game.update(1 / 30, ['enter'], (0, 0))
+        game = Game(100, 30, seed=1, storage=MemoryStorage())
+        game.update(1 / 30, ['down', 'enter'], (0, 0))
         game.update(1 / 30, ['quit'], (0, 0))
         self.assertEqual(game.state, 'pause', '戦いの中の Q は一時停止')
         game.render()

@@ -9,6 +9,7 @@ KEYS = {
     'a': 'left', 'd': 'right', 'w': 'up', 's': 'down',
     'j': 'attack', 'z': 'attack', 'k': 'dodge', 'x': 'dodge', ' ': 'dodge',
     'p': 'pause', 'q': 'quit', 'r': 'retry', '\r': 'enter', '\n': 'enter',
+    '\t': 'skip',  # 記憶の場面を飛ばす
 }
 ARROWS = {'\x1b[D': 'left', '\x1b[C': 'right', '\x1b[A': 'up', '\x1b[B': 'down',
           '\x1bOD': 'left', '\x1bOC': 'right', '\x1bOA': 'up', '\x1bOB': 'down'}

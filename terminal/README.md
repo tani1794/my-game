@@ -1,6 +1,8 @@
 # THE SILENT CROWN — ターミナル版
 
 ターミナルで動く、ドット絵のアクションゲームです。王冠の騎士を操作して、結晶獣と戦います。
+タイトルで「はじめから」を選ぶと物語（第一章）、「結晶獣と戦う」を選ぶと戦いだけを遊べます。
+物語は Web 版から移している途中です（今は第一章の目覚めの会話まで。地図は段階2で作ります。進み具合は `PORTING.md`）。
 Python の標準ライブラリだけで動くので、追加のインストールはいりません。
 
 ```
@@ -11,6 +13,7 @@ python3 terminal/play.py
 |---|---|
 | ![タイトル](screenshots/01-title.png) | ![攻撃](screenshots/03-attack.png) |
 | ![回避](screenshots/05-dodge.png) | ![勝利](screenshots/09-victory.png) |
+| ![物語の会話](screenshots/s1-wake-dialogue.png) | ![一時停止](screenshots/s4-story-pause.png) |
 
 ## 遊び方
 
@@ -19,7 +22,10 @@ python3 terminal/play.py
 | W A S D ／ 矢印 | 移動（斜めもできる） |
 | J ／ Z | 攻撃（続けて押すと3連撃：横薙ぎ → 返し → 振り下ろし） |
 | K ／ Space ／ X | 回避（はじめの短い間は無敵。スタミナを使う） |
-| P ／ Esc ／ Q | 一時停止（一時停止中の Q でタイトルへ、タイトルの Q で終了） |
+| ↑ ↓ ＋ Enter | タイトル・一時停止のメニューを選ぶ |
+| Enter ／ J | 物語の会話を送る（▼ が出ているとき） |
+| Tab | 記憶の場面を飛ばす |
+| P ／ Esc ／ Q | 一時停止（続ける・チェックポイントからやり直す・タイトルへ。一時停止中の Q でタイトルへ、タイトルの Q で終了） |
 | R | 勝ち・負けのあと、もう一度 |
 
 結晶獣の攻撃は、地面のオレンジの予告で分かります。
@@ -41,6 +47,8 @@ python3 terminal/play.py
 - **動き**：騎士の脚・剣・マント、結晶獣の脚と体の傾きは、毎フレーム計算で動かしています。
 - **書き直し**：画面全体ではなく、前のフレームから変わった文字の区間だけを書き直します。
 
+物語の進み具合は、場面が進むたびに `~/.silent_crown/save.json` へ自動で保存し、タイトルの「続きから」で再開できます（Web 版の保存と同じ中身の形）。
+
 端末の大きさは 80×24 以上が必要で、160×45 くらいがおすすめです。ゲーム中に大きさを変えても追従します。
 
 ## ファイル
@@ -58,5 +66,8 @@ python3 terminal/play.py
 | `crown/knight.py`・`crown/world.py` | タイトル画面の、横から見た騎士と景色 |
 | `crown/keyboard.py` | キー入力（押しっぱなし・斜めの判定） |
 | `crown/game.py` | 画面の切り替え・効果・表示 |
-| `tests/test_crown.py` | テスト：`python3 -m unittest discover -s terminal/tests` |
+| `crown/story_scene.py` | 物語の場面（進行役・会話の枠・主人公の行動をつなぐ） |
+| `crown/ui.py` | 会話の枠・目的・メニュー |
+| `crown/story/` | Web 版から移した、画面に依存しない決まり（エリアの順・保存・台本・進行役・ダメージ・主人公の行動・敵の頭脳・群れ・地図の部品・結晶獣の頭脳・ボス戦・画面の流れ） |
+| `tests/` | テスト：`python3 -m unittest discover -s terminal/tests`（Web 版のテストと同じ内容を確かめるものを含む） |
 | `tools/snapshot.py` | 画面写真を PNG に書き出す確認用の道具（Pillow が必要） |
